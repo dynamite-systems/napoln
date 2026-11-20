@@ -6,9 +6,12 @@ import pytest
 
 from napoln.core import resolver
 from napoln.core.resolver import (
+    DEFAULT_VERSION,
     ParsedSource,
+    _extract_version,
     _fetch_sentinel,
     _should_fetch,
+    extract_description,
     parse_source,
     resolve_local,
 )
@@ -474,3 +477,23 @@ class TestResolveGitLatestTagFallback:
             resolver.resolve_git(
                 self._parsed(), product_repo_cache, "*", installed_ref="pre-skills"
             )
+
+
+class TestFrontmatterExtractionFallbacks:
+    """Unparseable SKILL.md frontmatter falls back to defaults instead of crashing."""
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            b"---\n[invalid yaml\n---\n# Hi",
+            b"---\nversion: 2024-13-01\ndescription: x\n---\n# Hi",
+            b"---\nversion: !!int abc\ndescription: x\n---\n# Hi",
+            b"---\nversion: 1.0.0\ndescription: \xff\xfe\n---\n# Hi",
+        ],
+        ids=["yaml-syntax", "invalid-date", "invalid-tagged-int", "invalid-utf8"],
+    )
+    def test_malformed_frontmatter(self, tmp_path, content):
+        (tmp_path / "SKILL.md").write_bytes(content)
+
+        assert _extract_version(tmp_path) == DEFAULT_VERSION
+        assert extract_description(tmp_path) == ""
