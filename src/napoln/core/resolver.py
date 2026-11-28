@@ -239,6 +239,7 @@ def resolve_git(
     parsed: ParsedSource,
     cache_dir: Path,
     skill_filter: str | None = None,
+    installed_ref: str = "",
 ) -> ResolvedSource | list[ResolvedSource]:
     """Resolve a git source by cloning the repo.
 
@@ -247,6 +248,9 @@ def resolve_git(
         cache_dir: Directory to use for cloning.
         skill_filter: If '*', return all skills. If a name, return that one.
                       If None, error on multi-skill repos.
+        installed_ref: Version the skill is currently installed at. When
+                       parsed.version is empty and this names a branch, the
+                       branch is followed instead of the latest tag.
 
     Returns:
         ResolvedSource or list of ResolvedSource for multi-skill repos.
@@ -290,11 +294,18 @@ def resolve_git(
         )
 
     # Checkout the right version
-    ref = parsed.version or _resolve_latest_version(clone_dir)
+    ref = parsed.version
+    if not ref and installed_ref and _is_remote_branch(clone_dir, installed_ref):
+        ref = installed_ref
+    if not ref:
+        ref = _resolve_latest_version(clone_dir)
     if ref:
+        # Check out branches from the remote-tracking ref so a fetch is picked
+        # up; the local branch in the cached clone is never fast-forwarded.
+        checkout = f"origin/{ref}" if _is_remote_branch(clone_dir, ref) else ref
         try:
             subprocess.run(
-                ["git", "checkout", "--quiet", ref],
+                ["git", "checkout", "--quiet", checkout],
                 cwd=str(clone_dir),
                 capture_output=True,
                 check=True,
@@ -363,6 +374,16 @@ def resolve_git(
         skill_name=skill_dir.name,
         parsed=parsed,
     )
+
+
+def _is_remote_branch(repo_dir: Path, ref: str) -> bool:
+    """Return True if ref names a branch on the clone's origin remote."""
+    result = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{ref}"],
+        cwd=str(repo_dir),
+        capture_output=True,
+    )
+    return result.returncode == 0
 
 
 def _get_head_short_hash(repo_dir: Path) -> str:
