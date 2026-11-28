@@ -105,7 +105,9 @@ def _upgrade_skill(
             resolved = resolve_local(parsed)
         elif parsed.source_type == SourceType.GIT:
             cache_dir = napoln_home / "cache"
-            result = resolve_git(parsed, cache_dir)
+            # Without --version, stay on the branch the skill was installed
+            # from; the manifest source carries no @ref, only entry.version.
+            result = resolve_git(parsed, cache_dir, installed_ref=entry.version)
             # resolve_git can return a list for multi-skill repos;
             # during upgrade the manifest source already has a path,
             # so we always expect a single result.
