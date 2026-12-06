@@ -10,7 +10,7 @@ import pytest
 from napoln.commands.add import run_add
 from napoln.commands.upgrade import run_upgrade
 from napoln.core import manifest
-from napoln.core.resolver import _fetch_sentinel
+from napoln.core.resolver import _fetch_sentinel, _is_remote_branch
 
 SOURCE = "fixture-owner/fixture-repo"
 
@@ -115,3 +115,25 @@ class TestUpgradeFollowsInstalledRef:
 
         assert _placed_body(tmp_home).strip() == "v1"
         assert _entry(napoln_home).version == "1.0.0"
+
+    def test_tag_wins_over_branch_with_same_name(self, upstream, tmp_home, napoln_home):
+        assert run_add(SOURCE, ["pi"], "v1.0.0", skill_filter="alpha") == 0
+        _commit_and_push(upstream, "v3", tag="v1.1.0")
+        _git(upstream, "checkout", "-q", "-b", "v1.1.0")
+        _write_skill(upstream, "unreleased")
+        _git(upstream, "commit", "-qam", "unreleased")
+        _git(upstream, "push", "-q", "origin", "refs/heads/v1.1.0:refs/heads/v1.1.0")
+        _git(upstream, "checkout", "-q", "main")
+        _expire_fetch_throttle(napoln_home)
+
+        assert run_upgrade("alpha") == 0
+
+        assert _placed_body(tmp_home).strip() == "v3"
+        assert _entry(napoln_home).version == "1.1.0"
+
+    def test_revision_expression_is_not_a_branch(self, upstream, tmp_home, napoln_home):
+        assert run_add(SOURCE, ["pi"], "main", skill_filter="alpha") == 0
+        clone = napoln_home / "cache" / "fixture-owner-fixture-repo"
+
+        assert _is_remote_branch(clone, "main")
+        assert not _is_remote_branch(clone, "main~1")

@@ -377,9 +377,16 @@ def resolve_git(
 
 
 def _is_remote_branch(repo_dir: Path, ref: str) -> bool:
-    """Return True if ref names a branch on the clone's origin remote."""
+    """Return True if ref names a branch on origin and no tag has the same name."""
+    return _has_ref(repo_dir, f"refs/remotes/origin/{ref}") and not _has_ref(
+        repo_dir, f"refs/tags/{ref}"
+    )
+
+
+def _has_ref(repo_dir: Path, refname: str) -> bool:
+    """Return True if the full refname exists in the repo."""
     result = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{ref}"],
+        ["git", "show-ref", "--verify", "--quiet", refname],
         cwd=str(repo_dir),
         capture_output=True,
     )
