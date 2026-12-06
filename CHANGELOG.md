@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.15](https://github.com/dynamite-systems/napoln/compare/v0.2.14...v0.2.15) (2026-12-06)
+
+
+### Bug Fixes
+
+* limit manifest local sources to the project and store placements relative to it ([#144](https://github.com/dynamite-systems/napoln/issues/144)) ([969b9dd](https://github.com/dynamite-systems/napoln/commit/969b9dd64cd541dec5d8df89fefbafbbca5660a9))
+
 ## [0.2.14](https://github.com/dynamite-systems/napoln/compare/v0.2.13...v0.2.14) (2026-12-06)
 
 
