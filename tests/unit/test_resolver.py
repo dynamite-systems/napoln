@@ -1,6 +1,7 @@
 """Tests for napoln.core.resolver — source parsing and resolution."""
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -278,6 +279,22 @@ class TestCheckProjectSource:
         with pytest.raises(UnsafePathError, match="links outside the project") as exc:
             check_project_source("good", "./skills/good", project)
         assert "notes.md" in str(exc.value)
+
+    def test_rejects_bare_name_linked_out_of_project(self, project, tmp_path):
+        (project / "linked").symlink_to(tmp_path / "missing", target_is_directory=True)
+
+        with pytest.raises(UnsafePathError, match="is outside the project") as exc:
+            check_project_source("good", "linked", project)
+        assert str(tmp_path / "missing") in str(exc.value)
+
+    @pytest.mark.skipif(
+        sys.version_info >= (3, 13), reason="resolve() raises on symlink loops before 3.13"
+    )
+    def test_rejects_unresolvable_local_source(self, project):
+        (project / "loop").symlink_to(project / "loop")
+
+        with pytest.raises(UnsafePathError, match="Cannot resolve local source"):
+            check_project_source("good", "./loop", project)
 
 
 class TestSkillVersionIsChecked:

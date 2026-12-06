@@ -269,8 +269,9 @@ def check_project_source(
     A project manifest is committed to the project's repository, so a local
     source in it could name any directory on the machine. The source, and
     everything under it, must resolve inside project_root after following
-    symlinks. Relative paths are relative to project_root. Other source
-    types are left to their own checks.
+    symlinks. Relative paths are relative to project_root, and a bare name
+    that is a symlink in project_root is checked as a local path. Other
+    source types are left to their own checks.
 
     Returns:
         None if the source is not a local path or stays inside the project.
@@ -278,14 +279,23 @@ def check_project_source(
 
     Raises:
         UnsafePathError: If the source leads outside the project and
-            allow_outside is false, or a path under it cannot be resolved.
+            allow_outside is false, or a local path cannot be resolved.
     """
     if source == "bundled":
         return None
+    explicit = source.startswith(("./", "../", "/"))
+    if not explicit and (project_root / source).is_symlink():
+        source, explicit = f"./{source}", True
     try:
         parsed = parse_source(source, project_root)
-    except ResolverError:
-        return None
+    except ResolverError as e:
+        if not explicit:
+            return None
+        raise UnsafePathError(
+            f"Cannot resolve local source for {install_id!r}: {source}",
+            cause=e.cause or str(e),
+            fix="Fix or remove this skill's entry in the manifest.",
+        ) from e
     except (OSError, ValueError) as e:
         raise UnsafePathError(f"Invalid source for {install_id!r} {source!r}", cause=str(e)) from e
     if parsed.source_type != SourceType.LOCAL or parsed.local_path is None:

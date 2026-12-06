@@ -498,6 +498,8 @@ class TestProjectLocalSources:
         _assert_clean_failure(result, "Local source for 'good' is outside the project")
         assert str(outside_source) in result.output
         assert "--allow-outside-local-sources" in result.output
+        assert "Project skills: 0 restored, 1 failed" in result.output
+        assert "up to date" not in result.output
         assert not project.placement.exists()
         assert _copied_secret(project.root) == []
         assert _copied_secret(cli.napoln_home) == []
@@ -538,6 +540,17 @@ class TestProjectLocalSources:
         assert str(outside_source) in result.output
         assert not project.placement.exists()
         assert _copied_secret(cli.napoln_home) == []
+
+    def test_install_refuses_bare_name_linked_out_of_project(self, cli, project, tmp_path):
+        shutil.rmtree(project.placement)
+        (project.root / "linked").symlink_to(tmp_path / "missing", target_is_directory=True)
+        project.edit(source="linked")
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "is outside the project")
+        assert str(tmp_path / "missing") in result.output
+        assert not project.placement.exists()
 
     def test_install_refuses_file_linked_out_of_project(self, cli, project, outside_source):
         shutil.rmtree(project.placement)

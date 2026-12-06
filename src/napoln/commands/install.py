@@ -85,6 +85,16 @@ def _sync_manifest(
     return synced, errors
 
 
+def _report_sync(scope: str, total: int, synced: int, errors: int) -> None:
+    """Print the summary line for one manifest."""
+    if errors:
+        output.warning(f"{scope.capitalize()} skills: {synced} restored, {errors} failed")
+    elif synced:
+        output.success(f"Synced {total} {scope} skills ({synced} restored)")
+    else:
+        output.success(f"Synced {total} {scope} skills (all up to date)")
+
+
 def run_install(
     project_only: bool = False,
     global_only: bool = False,
@@ -121,12 +131,7 @@ def run_install(
             total_errors += errors
             total_skills += len(global_mf.skills)
             if not dry_run:
-                if synced > 0:
-                    output.success(
-                        f"Synced {len(global_mf.skills)} global skills ({synced} restored)"
-                    )
-                else:
-                    output.success(f"Synced {len(global_mf.skills)} global skills (all up to date)")
+                _report_sync("global", len(global_mf.skills), synced, errors)
 
     # Project manifest
     if not global_only:
@@ -150,14 +155,7 @@ def run_install(
                 total_errors += errors
                 total_skills += len(project_mf.skills)
                 if not dry_run:
-                    if synced > 0:
-                        output.success(
-                            f"Synced {len(project_mf.skills)} project skills ({synced} restored)"
-                        )
-                    else:
-                        output.success(
-                            f"Synced {len(project_mf.skills)} project skills (all up to date)"
-                        )
+                    _report_sync("project", len(project_mf.skills), synced, errors)
 
     if total_skills == 0:
         output.info("No manifests found.")
