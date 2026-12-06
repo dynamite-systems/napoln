@@ -552,6 +552,26 @@ class TestProjectLocalSources:
         assert str(tmp_path / "missing") in result.output
         assert not project.placement.exists()
 
+    def test_install_refuses_symlink_loop_with_cached_store(self, cli, project):
+        shutil.rmtree(project.placement)
+        (project.root / "loop").symlink_to(project.root / "loop")
+        project.edit(source="./loop")
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "Cannot resolve local source for 'good': ./loop")
+        assert not project.placement.exists()
+
+    def test_install_handles_overlong_bare_source(self, cli, project):
+        project.edit(source="a" * 300)
+
+        result = cli("install", "-p")
+
+        assert result.exception is None or isinstance(result.exception, SystemExit), repr(
+            result.exception
+        )
+        assert "Traceback" not in result.output
+
     def test_install_refuses_file_linked_out_of_project(self, cli, project, outside_source):
         shutil.rmtree(project.placement)
         shutil.rmtree(cli.napoln_home / "store")

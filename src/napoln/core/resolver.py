@@ -261,6 +261,15 @@ def resolve_local(parsed: ParsedSource) -> ResolvedSource:
     )
 
 
+def _unresolvable_source(install_id: str, source: str, cause: str) -> UnsafePathError:
+    """Return the error for a local source that cannot be resolved."""
+    return UnsafePathError(
+        f"Cannot resolve local source for {install_id!r}: {source}",
+        cause=cause,
+        fix="Fix or remove this skill's entry in the manifest.",
+    )
+
+
 def check_project_source(
     install_id: str, source: str, project_root: Path, allow_outside: bool = False
 ) -> Path | None:
@@ -284,23 +293,25 @@ def check_project_source(
     if source == "bundled":
         return None
     explicit = source.startswith(("./", "../", "/"))
-    if not explicit and (project_root / source).is_symlink():
-        source, explicit = f"./{source}", True
     try:
+        if not explicit and (project_root / source).is_symlink():
+            source, explicit = f"./{source}", True
         parsed = parse_source(source, project_root)
     except ResolverError as e:
         if not explicit:
             return None
-        raise UnsafePathError(
-            f"Cannot resolve local source for {install_id!r}: {source}",
-            cause=e.cause or str(e),
-            fix="Fix or remove this skill's entry in the manifest.",
-        ) from e
+        raise _unresolvable_source(install_id, source, e.cause or str(e)) from e
     except (OSError, ValueError) as e:
         raise UnsafePathError(f"Invalid source for {install_id!r} {source!r}", cause=str(e)) from e
     if parsed.source_type != SourceType.LOCAL or parsed.local_path is None:
         return None
     local = parsed.local_path
+    try:
+        local.resolve(strict=True)
+    except FileNotFoundError:
+        pass
+    except (OSError, RuntimeError) as e:
+        raise _unresolvable_source(install_id, source, str(e)) from e
     outside = find_outside(project_root, local)
     if outside is None or allow_outside:
         return outside
