@@ -15,7 +15,7 @@ COMMAND_MODULES = sorted(COMMANDS_DIR.glob("*.py"))
 
 def _private_core_imports(path: Path) -> list[str]:
     """Return `module.name` for each underscore-prefixed name imported from napoln.core."""
-    tree = ast.parse(path.read_text(), filename=str(path))
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     found = []
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("napoln.core"):
