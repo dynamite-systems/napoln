@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import tomllib
+from pathlib import Path
 
 from pytest_bdd import given, parsers, scenario, then, when
 from typer.testing import CliRunner
@@ -72,6 +73,11 @@ def test_add_all_dry_run_partial_failure():
     pass
 
 
+@scenario("../features/add.feature", "Add all skills when every skill is invalid")
+def test_add_all_every_skill_fails():
+    pass
+
+
 # ─── Given ────────────────────────────────────────────────────────────────────
 # "Claude Code is installed" is in conftest.
 
@@ -123,11 +129,24 @@ def cached_repo_with_nameless_skill(env: NapolnTestEnv, source: str, valid: str,
     (skills_dir / valid / "SKILL.md").write_text(
         f"---\nname: {valid}\ndescription: A test skill.\n---\n\n# {valid}\n"
     )
-    (skills_dir / nameless).mkdir(parents=True)
-    (skills_dir / nameless / "SKILL.md").write_text(
-        f"---\ndescription: A skill without a name.\n---\n\n# {nameless}\n"
-    )
+    _write_nameless_skill(skills_dir / nameless)
     _commit_cached_repo(env, owner, repo)
+
+
+@given(parsers.parse('a cached git repo "{source}" with nameless skills "{names}"'))
+def cached_repo_with_nameless_skills(env: NapolnTestEnv, source: str, names: str):
+    owner, repo = source.split("/")
+    skills_dir = env.napoln_home / "cache" / f"{owner}-{repo}" / "skills"
+    for name in names.split(","):
+        _write_nameless_skill(skills_dir / name)
+    _commit_cached_repo(env, owner, repo)
+
+
+def _write_nameless_skill(skill_dir: Path) -> None:
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        f"---\ndescription: A skill without a name.\n---\n\n# {skill_dir.name}\n"
+    )
 
 
 def _commit_cached_repo(env: NapolnTestEnv, owner: str, repo: str) -> None:

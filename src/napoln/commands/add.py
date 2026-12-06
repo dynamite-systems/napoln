@@ -160,7 +160,7 @@ def run_add(
         output.would("update manifest")
         output.dry_run_footer()
 
-    if len(resolved_list) > 1 and not dry_run:
+    if len(resolved_list) > 1 and not dry_run and installed_count:
         output.success(f"Installed {installed_count} skill(s) from {source}")
 
     return worst_exit

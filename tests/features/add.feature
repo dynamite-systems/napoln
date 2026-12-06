@@ -103,3 +103,12 @@ Feature: Add a skill
     And the output contains "Run without --dry-run to apply."
     And no skills are stored
     And the exit code is 1
+
+  Scenario: Add all skills when every skill is invalid
+    Given Claude Code is installed
+    And a cached git repo "owner/repo" with nameless skills "bad-a,bad-b"
+    When I run napoln add "owner/repo/skills" with --all
+    Then the output contains "Cannot install 'bad-a'"
+    And the output contains "Cannot install 'bad-b'"
+    And the output does not contain "skill(s) from"
+    And the exit code is 1
