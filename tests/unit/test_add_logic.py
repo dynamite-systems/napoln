@@ -107,7 +107,7 @@ class TestInstallSingleSkillFailures:
         assert message in capsys.readouterr().err
         assert not manifest_path.exists()
 
-    def test_non_utf8_skill_dir_places_nothing(self, tmp_path, tmp_home, napoln_home, capsys):
+    def test_non_utf8_skill_dir_places_nothing(self, tmp_path, tmp_home, napoln_home, capfd):
         """A rejected add must not leave an untracked SKILL.md where the agent can see it."""
         name = os.fsdecode(b"bad\xffskill")
         skill_dir = tmp_path / "skills" / name
@@ -138,7 +138,7 @@ class TestInstallSingleSkillFailures:
         )
 
         assert code == 1
-        assert "Failed to place" in capsys.readouterr().err
+        assert "Failed to place" in capfd.readouterr().err
         assert not list((tmp_home / ".claude").rglob("SKILL.md"))
         assert not manifest_path.exists()
 
