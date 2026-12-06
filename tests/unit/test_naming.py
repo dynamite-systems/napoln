@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -130,3 +131,59 @@ class TestResolveInstallId:
         assert r.install_id == "repo-b:shared-name"
         assert r.existing is None
         assert r.collision_with == "/repo-a/shared-name"
+
+    @staticmethod
+    def _in_checkout(checkout: Path, path: str, *skill_paths: str) -> ResolvedSource:
+        for skill_path in skill_paths:
+            (checkout / skill_path).mkdir(parents=True)
+            (checkout / skill_path / "SKILL.md").write_text("---\nname: beta\n---\n")
+        return replace(_git_resolved("github.com", "o", "r", path), skill_dir=checkout / path)
+
+    def test_same_name_from_same_repo_at_new_path_reuses_entry(self, tmp_path):
+        """A skill that moved within its repo is the same skill, not a collision (#119)."""
+        mf = Manifest()
+        mf.skills["beta"] = _entry(source="github.com/o/r/skills/beta", name="beta")
+        resolved = self._in_checkout(tmp_path, "bundle/skills/beta", "bundle/skills/beta")
+
+        r = resolve_install_id(mf, resolved, "beta")
+
+        assert r.install_id == "beta"
+        assert r.existing is mf.skills["beta"]
+        assert r.collision_with is None
+
+    def test_same_name_from_same_repo_still_present_namespaces(self, tmp_path):
+        """Two same-named skills that both exist in one repo are not a move."""
+        mf = Manifest()
+        mf.skills["beta"] = _entry(source="github.com/o/r/skills/beta", name="beta")
+        resolved = self._in_checkout(
+            tmp_path, "bundle/skills/beta", "skills/beta", "bundle/skills/beta"
+        )
+
+        r = resolve_install_id(mf, resolved, "beta")
+
+        assert r.install_id == "o.r:beta"
+        assert r.existing is None
+        assert r.collision_with == "github.com/o/r/skills/beta"
+
+    def test_same_name_still_present_at_path_with_at_sign_namespaces(self, tmp_path):
+        mf = Manifest()
+        mf.skills["beta"] = _entry(source="github.com/o/r/bundles@v2/beta", name="beta")
+        resolved = self._in_checkout(
+            tmp_path, "bundle/skills/beta", "bundles@v2/beta", "bundle/skills/beta"
+        )
+
+        r = resolve_install_id(mf, resolved, "beta")
+
+        assert r.install_id == "o.r:beta"
+        assert r.collision_with == "github.com/o/r/bundles@v2/beta"
+
+    def test_same_name_from_different_repo_still_namespaces(self):
+        mf = Manifest()
+        mf.skills["beta"] = _entry(source="github.com/o/r/skills/beta", name="beta")
+        resolved = _git_resolved("github.com", "o", "other", "skills/beta")
+
+        r = resolve_install_id(mf, resolved, "beta")
+
+        assert r.install_id == "o.other:beta"
+        assert r.existing is None
+        assert r.collision_with == "github.com/o/r/skills/beta"
