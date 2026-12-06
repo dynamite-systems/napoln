@@ -155,7 +155,7 @@ def run_config_doctor(
         output.dim("  Store directory does not exist")
 
     # Check 2: Manifest consistency
-    mf = manifest.read_manifest(manifest_path)
+    mf = manifest.read_manifest(manifest_path, project_root if scope == "project" else None)
     placements: dict[str, dict[str, Path]] = {}
     for name, entry in mf.skills.items():
         try:

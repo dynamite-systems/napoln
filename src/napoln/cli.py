@@ -27,6 +27,10 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
+ALLOW_OUTSIDE_SOURCES_HELP = (
+    "Allow local sources in the project manifest that resolve outside the project."
+)
+
 # ─── Global options ───────────────────────────────────────────────────────────
 
 
@@ -153,6 +157,9 @@ def upgrade(
         bool, typer.Option("--force", help="Replace working copies without merging.")
     ] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Show what would happen.")] = False,
+    allow_outside_local_sources: Annotated[
+        bool, typer.Option("--allow-outside-local-sources", help=ALLOW_OUTSIDE_SOURCES_HELP)
+    ] = False,
 ) -> None:
     """Upgrade one or all skills."""
     from napoln.commands.upgrade import run_upgrade
@@ -169,6 +176,7 @@ def upgrade(
         force=force,
         scope=scope,
         project_root=project_root,
+        allow_outside_sources=allow_outside_local_sources,
     )
     raise typer.Exit(code=exit_code)
 
@@ -213,6 +221,9 @@ def install(
         bool, typer.Option("--global", "-g", help="Sync only the global manifest.")
     ] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Show what would happen.")] = False,
+    allow_outside_local_sources: Annotated[
+        bool, typer.Option("--allow-outside-local-sources", help=ALLOW_OUTSIDE_SOURCES_HELP)
+    ] = False,
 ) -> None:
     """Restore skill placements from manifests."""
     from napoln.commands.install import run_install
@@ -221,6 +232,7 @@ def install(
         project_only=project,
         global_only=global_only,
         dry_run=dry_run,
+        allow_outside_sources=allow_outside_local_sources,
     )
     raise typer.Exit(code=exit_code)
 
@@ -237,6 +249,9 @@ def enable(
     project: Annotated[
         bool, typer.Option("--project", "-p", help="Enable skills in project scope.")
     ] = False,
+    allow_outside_local_sources: Annotated[
+        bool, typer.Option("--allow-outside-local-sources", help=ALLOW_OUTSIDE_SOURCES_HELP)
+    ] = False,
 ) -> None:
     """Extend installed skills to additional agents."""
     from napoln.commands.enable import run_enable
@@ -249,6 +264,7 @@ def enable(
         agent_ids=agent_ids,
         scope=scope,
         project_root=project_root,
+        allow_outside_sources=allow_outside_local_sources,
     )
     raise typer.Exit(code=exit_code)
 

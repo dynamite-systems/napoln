@@ -30,6 +30,7 @@ class NapolnTestEnv:
         self.skill_dir: Path | None = None
         self._version_counter = 0
         self._project_skill_placement: Path | None = None
+        self._local_source: Path | None = None
 
     def create_local_skill(
         self,

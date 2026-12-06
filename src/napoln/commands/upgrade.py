@@ -13,6 +13,7 @@ from napoln.core.resolver import (
     ParsedSource,
     ResolvedSource,
     SourceType,
+    check_project_source,
     parse_source,
     resolve_git,
     resolve_local,
@@ -34,8 +35,13 @@ def run_upgrade(
     force: bool = False,
     scope: str = "global",
     project_root: Path | None = None,
+    allow_outside_sources: bool = False,
 ) -> int:
     """Execute the upgrade command.
+
+    Args:
+        allow_outside_sources: Allow local sources in the project manifest
+            that resolve outside the project.
 
     Returns:
         Exit code (0=success, 1=error, 2=conflicts).
@@ -45,7 +51,7 @@ def run_upgrade(
     napoln_home = get_napoln_home()
     home = Path(os.environ.get("HOME", Path.home()))
     manifest_path = manifest.get_manifest_path(napoln_home, scope, project_root)
-    mf = manifest.read_manifest(manifest_path)
+    mf = manifest.read_manifest(manifest_path, project_root if scope == "project" else None)
 
     if not mf.skills:
         output.info("No skills installed.")
@@ -77,6 +83,7 @@ def run_upgrade(
             force,
             scope,
             project_root,
+            allow_outside_sources,
         )
         if code > exit_code:
             exit_code = code
@@ -100,13 +107,21 @@ def _upgrade_skill(
     force: bool,
     scope: str,
     project_root: Path | None,
+    allow_outside_sources: bool = False,
 ) -> int:
     """Upgrade a single skill. Returns exit code."""
     try:
         placement_paths = manifest.check_entry(skill_name, entry, home, scope, project_root)
+        outside = None
+        if scope == "project" and project_root is not None:
+            outside = check_project_source(
+                skill_name, entry.source, project_root, allow_outside_sources
+            )
     except UnsafePathError as e:
         output.error(str(e), cause=e.cause, fix=e.fix)
         return 1
+    if outside is not None:
+        output.warning(f"Using local source outside the project for '{skill_name}': {outside}")
 
     source = entry.source
     # Resolve new version from source

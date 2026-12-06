@@ -192,6 +192,54 @@ def check_child_path(path: Path, roots: list[Path], name: str, what: str, fix: s
     return path
 
 
+def relative_to_root(path: Path, root: Path) -> Path | None:
+    """Return path relative to root, or None if path is not under root.
+
+    The leading part of path may name root through a symlink, such as /tmp
+    for /private/tmp on macOS. The rest of path is kept as written.
+    """
+    if path.is_relative_to(root):
+        return path.relative_to(root)
+    try:
+        resolved_root = root.resolve()
+        for ancestor in path.parents:
+            if ancestor.resolve() == resolved_root:
+                return path.relative_to(ancestor)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return None
+
+
+def find_outside(root: Path, top: Path, what: str = "local source") -> Path | None:
+    """Return top, or the first path under it, that resolves outside root.
+
+    Symlinks are followed, because copying a directory follows them. Each
+    resolved directory is visited once, so symlink cycles end.
+
+    Returns:
+        None if top and everything reachable under it resolves inside root.
+
+    Raises:
+        UnsafePathError: If a path cannot be resolved or a directory cannot be read.
+    """
+    resolved_root = _resolve(root, "root directory")
+    seen: set[Path] = set()
+    pending = [top]
+    while pending:
+        path = pending.pop()
+        resolved = _resolve(path, what)
+        if not resolved.is_relative_to(resolved_root):
+            return path
+        if resolved in seen or not resolved.is_dir():
+            continue
+        seen.add(resolved)
+        try:
+            pending.extend(sorted(path.iterdir(), reverse=True))
+        except OSError as e:
+            raise UnsafePathError(f"Cannot read {what} {str(path)!r}", cause=str(e)) from e
+    return None
+
+
 def check_tree(root: Path, top: Path, what: str = "skill directory") -> Path:
     """Return top if it, and every symlink under it, resolves inside root.
 

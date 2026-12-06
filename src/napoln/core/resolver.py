@@ -22,9 +22,15 @@ from napoln.core.safepath import (
     check_ref,
     check_tree,
     ensure_within,
+    find_outside,
 )
 from napoln.core.store import get_stored_skill, store_skill
-from napoln.errors import MultipleSkillsError, ResolverError, SourcePathNotFoundError
+from napoln.errors import (
+    MultipleSkillsError,
+    ResolverError,
+    SourcePathNotFoundError,
+    UnsafePathError,
+)
 
 
 class SourceType(StrEnum):
@@ -250,6 +256,56 @@ def resolve_local(parsed: ParsedSource) -> ResolvedSource:
         source_id=str(skill_dir),
         skill_dir=skill_dir,
         version=version,
+    )
+
+
+def check_project_source(
+    install_id: str, source: str, project_root: Path, allow_outside: bool = False
+) -> Path | None:
+    """Check that a local source from a project manifest stays inside the project.
+
+    A project manifest is committed to the project's repository, so a local
+    source in it could name any directory on the machine. The source, and
+    everything under it, must resolve inside project_root after following
+    symlinks. Other source types are left to their own checks.
+
+    Returns:
+        None if the source is not a local path or stays inside the project.
+        With allow_outside, the path that leads outside, if any.
+
+    Raises:
+        UnsafePathError: If the source leads outside the project and
+            allow_outside is false, or a path under it cannot be resolved.
+    """
+    if source == "bundled":
+        return None
+    try:
+        parsed = parse_source(source)
+    except ResolverError:
+        return None
+    except (OSError, ValueError) as e:
+        raise UnsafePathError(f"Invalid source for {install_id!r} {source!r}", cause=str(e)) from e
+    if parsed.source_type != SourceType.LOCAL or parsed.local_path is None:
+        return None
+    local = parsed.local_path
+    outside = find_outside(project_root, local)
+    if outside is None or allow_outside:
+        return outside
+    fix = (
+        "Use a local source inside the project, or rerun with "
+        "--allow-outside-local-sources if you trust this path."
+    )
+    if outside == local:
+        resolves = f"{source} resolves to it; " if source != str(local) else ""
+        raise UnsafePathError(
+            f"Local source for {install_id!r} is outside the project: {local}",
+            cause=f"{resolves}project manifests may only use local sources inside {project_root}",
+            fix=fix,
+        )
+    raise UnsafePathError(
+        f"Local source for {install_id!r} links outside the project: {outside}",
+        cause=f"it resolves to {outside.resolve()}, outside {project_root}",
+        fix=fix,
     )
 
 

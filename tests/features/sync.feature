@@ -26,10 +26,30 @@ Feature: Sync skill placements from manifests
 
   Scenario: Install restores skills from project manifest
     Given Claude Code is installed
-    And a project manifest references "test-skill" from a local source
+    And a project manifest references "test-skill" from a local source inside the project
     And the store is empty
     And no placements exist
     When I run napoln install --project
     Then the output contains "Restored"
+    And the skill is placed in the Claude Code skills directory
+    And the exit code is 0
+
+  Scenario: Install refuses a local source outside the project
+    Given Claude Code is installed
+    And a project manifest references "test-skill" from a local source outside the project
+    And the store is empty
+    When I run napoln install --project
+    Then the output contains "Local source for 'test-skill' is outside the project"
+    And the output names the local source path
+    And the output contains "--allow-outside-local-sources"
+    And the skill is not placed in the project
+    And the exit code is 1
+
+  Scenario: Install uses a local source outside the project when allowed
+    Given Claude Code is installed
+    And a project manifest references "test-skill" from a local source outside the project
+    And the store is empty
+    When I run napoln install --project --allow-outside-local-sources
+    Then the output contains "Using local source outside the project"
     And the skill is placed in the Claude Code skills directory
     And the exit code is 0

@@ -10,7 +10,12 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from napoln.core.safepath import check_child_path, check_install_id, ensure_within
+from napoln.core.safepath import (
+    check_child_path,
+    check_install_id,
+    ensure_within,
+    relative_to_root,
+)
 from napoln.errors import UnsafePathError
 
 
@@ -260,7 +265,11 @@ def check_placement_path(
 
     The path must be `<skills dir>/<install_id>`, where the skills dir belongs
     to a known agent for the manifest's scope. A project manifest is part of
-    the project's repository, so its paths are not trusted.
+    the project's repository, so its paths are not trusted. Relative paths in
+    a project manifest are relative to the project root.
+
+    Returns:
+        The placement path, absolute for project scope.
 
     Raises:
         UnsafePathError: If install_id is unsafe or the path is anywhere else.
@@ -272,6 +281,15 @@ def check_placement_path(
     except (RuntimeError, ValueError) as e:
         raise UnsafePathError(f"Invalid {what} {path!r}", cause=str(e)) from e
     fix = "Fix or remove this skill's entry in the manifest."
+    if scope == "project" and project_root is not None:
+        relative = relative_to_root(expanded, project_root) if expanded.is_absolute() else expanded
+        if relative is None:
+            raise UnsafePathError(
+                f"Invalid {what} {path!r}",
+                cause=f"it is an absolute path outside the project at {project_root}",
+                fix=_relative_placement_fix(expanded, install_id),
+            )
+        expanded = project_root / relative
     roots: list[Path] = []
     for agent in AGENTS.values():
         try:
@@ -281,6 +299,22 @@ def check_placement_path(
         if root not in roots:
             roots.append(root)
     return check_child_path(expanded, roots, install_id, what, fix)
+
+
+def _relative_placement_fix(path: Path, install_id: str) -> str:
+    """Suggest the relative form of an absolute placement path from another checkout."""
+    for agent in AGENTS.values():
+        tail = Path(agent.project_skill_dir) / install_id
+        if path.parts[-len(tail.parts) :] == tail.parts:
+            suggestion = tail.as_posix()
+            break
+    else:
+        suggestion = f"{AGENTS['claude-code'].project_skill_dir}/{install_id}"
+    return (
+        "Project manifests store placement paths relative to the project root. "
+        f"Change this path to '{suggestion}' in the manifest, or delete the entry "
+        "and add the skill again with `napoln add -p`."
+    )
 
 
 def deduplicate_placements(

@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from napoln.core.agents import check_placement_path
 from napoln.core.home import NAPOLN_DIR
-from napoln.core.safepath import check_hash, check_install_id, check_ref
+from napoln.core.safepath import check_hash, check_install_id, check_ref, relative_to_root
 from napoln.errors import ManifestError
 
 
@@ -25,7 +25,11 @@ SCHEMA_VERSION = 1
 
 
 class AgentPlacement(BaseModel):
-    """A skill placement for a specific agent."""
+    """A skill placement for a specific agent.
+
+    In a project manifest, `path` is relative to the project root. In the
+    global manifest it is absolute or starts with '~'.
+    """
 
     path: str
     link_mode: str  # "clone" or "copy"
@@ -81,11 +85,53 @@ def _table(value: object, path: Path, key: str) -> dict:
     return value
 
 
-def read_manifest(path: Path) -> Manifest:
+def placement_record(path: Path, scope: str = "global", project_root: Path | None = None) -> str:
+    """Return a placement path in the form the manifest stores it.
+
+    Project placements are stored relative to the project root, so the
+    manifest works wherever the project is checked out.
+    """
+    if scope == "project" and project_root is not None:
+        return path.relative_to(project_root).as_posix()
+    return str(path)
+
+
+def source_record(source: str, scope: str = "global", project_root: Path | None = None) -> str:
+    """Return a source in the form the manifest stores it.
+
+    In a project manifest, a local source inside the project is stored
+    relative to the project root, such as './skills/my-skill'. Other
+    sources are returned unchanged.
+    """
+    if scope != "project" or project_root is None or not Path(source).is_absolute():
+        return source
+    relative = relative_to_root(Path(source), project_root)
+    if relative is None:
+        return source
+    return "." if relative == Path(".") else f"./{relative.as_posix()}"
+
+
+def _relative_to_project(path: str, project_root: Path) -> str:
+    """Return an absolute placement path inside project_root as a relative one.
+
+    Older project manifests stored absolute paths. Paths outside the project
+    are returned unchanged so that checking them reports the problem.
+    """
+    absolute = Path(path)
+    if not absolute.is_absolute():
+        return path
+    relative = relative_to_root(absolute, project_root)
+    return path if relative is None else relative.as_posix()
+
+
+def read_manifest(path: Path, project_root: Path | None = None) -> Manifest:
     """Read a manifest file.
 
     Args:
         path: Path to the manifest TOML file.
+        project_root: For a project manifest, the project root. Absolute
+            placement paths and local sources inside it are read as
+            relative paths.
 
     Returns:
         Manifest object.
@@ -117,14 +163,20 @@ def read_manifest(path: Path) -> Manifest:
             raw_agents = _table(skill_data.get("agents", {}), path, f"skills.{name}.agents")
             for agent_id, raw_agent in raw_agents.items():
                 agent_data = _table(raw_agent, path, f"skills.{name}.agents.{agent_id}")
+                placement = agent_data.get("path", "")
+                if project_root is not None and isinstance(placement, str):
+                    placement = _relative_to_project(placement, project_root)
                 agents[agent_id] = AgentPlacement(
-                    path=agent_data.get("path", ""),
+                    path=placement,
                     link_mode=agent_data.get("link_mode", "copy"),
                     scope=agent_data.get("scope", "global"),
                 )
 
+            source = skill_data.get("source", "")
+            if project_root is not None and isinstance(source, str):
+                source = source_record(source, "project", project_root)
             manifest.skills[name] = SkillEntry(
-                source=skill_data.get("source", ""),
+                source=source,
                 version=skill_data.get("version", ""),
                 store_hash=skill_data.get("store_hash", ""),
                 installed=skill_data.get("installed", ""),

@@ -15,8 +15,12 @@ def _sync_manifest(
     scope: str,
     dry_run: bool,
     project_root: Path | None = None,
+    allow_outside_sources: bool = False,
 ) -> tuple[int, int]:
     """Sync placements for a single manifest.
+
+    For a project manifest, local sources must stay inside the project
+    unless allow_outside_sources is set.
 
     Returns:
         (synced_count, error_count)
@@ -29,10 +33,17 @@ def _sync_manifest(
     for skill_name, entry in sorted(mf.skills.items()):
         try:
             placement_paths = manifest.check_entry(skill_name, entry, home, scope, project_root)
+            outside = None
+            if scope == "project" and project_root is not None:
+                outside = resolver.check_project_source(
+                    skill_name, entry.source, project_root, allow_outside_sources
+                )
         except UnsafePathError as e:
             output.error(str(e), cause=e.cause, fix=e.fix)
             errors += 1
             continue
+        if outside is not None:
+            output.warning(f"Using local source outside the project for '{skill_name}': {outside}")
 
         try:
             store_path = resolver.ensure_stored(
@@ -73,10 +84,15 @@ def run_install(
     project_only: bool = False,
     global_only: bool = False,
     dry_run: bool = False,
+    allow_outside_sources: bool = False,
 ) -> int:
     """Execute the install command.
 
     Syncs both global and project manifests by default.
+
+    Args:
+        allow_outside_sources: Allow local sources in the project manifest
+            that resolve outside the project.
 
     Returns:
         Exit code (0=success, 1=errors).
@@ -90,9 +106,10 @@ def run_install(
     total_errors = 0
     total_skills = 0
 
+    global_path = manifest.get_manifest_path(napoln_home)
+
     # Global manifest
     if not project_only:
-        global_path = manifest.get_manifest_path(napoln_home)
         global_mf = manifest.read_manifest(global_path)
         if global_mf.skills:
             synced, errors = _sync_manifest(global_mf, "global", dry_run)
@@ -109,11 +126,14 @@ def run_install(
 
     # Project manifest
     if not global_only:
-        project_path = Path.cwd() / NAPOLN_DIR / "manifest.toml"
-        if project_path.exists():
-            project_mf = manifest.read_manifest(project_path)
+        project_root = Path.cwd()
+        project_path = project_root / NAPOLN_DIR / "manifest.toml"
+        if project_path.exists() and project_path.resolve() != global_path.resolve():
+            project_mf = manifest.read_manifest(project_path, project_root)
             if project_mf.skills:
-                synced, errors = _sync_manifest(project_mf, "project", dry_run, Path.cwd())
+                synced, errors = _sync_manifest(
+                    project_mf, "project", dry_run, project_root, allow_outside_sources
+                )
                 total_synced += synced
                 total_errors += errors
                 total_skills += len(project_mf.skills)

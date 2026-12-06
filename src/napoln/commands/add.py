@@ -72,6 +72,9 @@ def run_add(
                 return 1
             case SourceType.LOCAL:
                 resolved_result = resolve_local(parsed)
+                resolved_result.source_id = manifest.source_record(
+                    resolved_result.source_id, scope, project_root
+                )
             case SourceType.GIT:
                 if version_constraint:
                     parsed.version = version_constraint
@@ -141,7 +144,9 @@ def run_add(
 
     # Load manifest once
     manifest_path: Path = manifest.get_manifest_path(napoln_home, scope, project_root)
-    mf: manifest.Manifest = manifest.read_manifest(manifest_path)
+    mf: manifest.Manifest = manifest.read_manifest(
+        manifest_path, project_root if scope == "project" else None
+    )
 
     # Show summary when installing multiple skills
     if len(resolved_list) > 1 and not dry_run:
@@ -212,7 +217,7 @@ def _install_bootstrap_skill(
 ) -> None:
     """Install the napoln-manage bootstrap skill if not already installed."""
     manifest_path = manifest.get_manifest_path(napoln_home, scope, project_root)
-    mf = manifest.read_manifest(manifest_path)
+    mf = manifest.read_manifest(manifest_path, project_root if scope == "project" else None)
 
     if "napoln-manage" in mf.skills:
         return
@@ -240,7 +245,7 @@ def _install_bootstrap_skill(
         linker.write_provenance(target_path, "bundled", "0.1.0", content_hash, link_mode)
         for agent in path_agents:
             agent_placements[agent.id] = manifest.AgentPlacement(
-                path=str(target_path),
+                path=manifest.placement_record(target_path, scope, project_root),
                 link_mode=link_mode,
                 scope=scope,
             )
@@ -343,7 +348,7 @@ def _install_single_skill(
             output.success(f"Placed '{install_id}' in {target_path} ({link_mode})")
             for agent in path_agents:
                 agent_placements[agent.id] = manifest.AgentPlacement(
-                    path=str(target_path),
+                    path=manifest.placement_record(target_path, scope, project_root),
                     link_mode=link_mode,
                     scope=scope,
                 )

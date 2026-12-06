@@ -12,6 +12,7 @@ from napoln.core.resolver import (
     _extract_version,
     _fetch_sentinel,
     _should_fetch,
+    check_project_source,
     extract_description,
     parse_source,
     resolve_local,
@@ -210,6 +211,55 @@ class TestResolveLocal:
 
         resolved = resolve_local(_local_parsed(skill_dir))
         assert resolved.version == "0.0.0"
+
+
+class TestCheckProjectSource:
+    """Local sources in a project manifest must stay inside the project."""
+
+    @pytest.fixture
+    def project(self, tmp_path, monkeypatch):
+        project = tmp_path / "project"
+        (project / "skills" / "good").mkdir(parents=True)
+        (project / "skills" / "good" / "SKILL.md").write_text("x")
+        (tmp_path / "outside").mkdir()
+        (tmp_path / "outside" / "secret.txt").write_text("secret")
+        monkeypatch.chdir(project)
+        return project
+
+    @pytest.mark.parametrize(
+        "source",
+        ["{project}/skills/good", "./skills/good", "github.com/owner/repo", "bundled"],
+        ids=["absolute-inside", "relative-inside", "git", "bundled"],
+    )
+    def test_accepts(self, project, source):
+        assert check_project_source("good", source.format(project=project), project) is None
+
+    @pytest.mark.parametrize(
+        "source", ["{tmp}/outside", "../outside"], ids=["absolute", "relative"]
+    )
+    def test_rejects_outside(self, project, tmp_path, source):
+        with pytest.raises(UnsafePathError, match="outside the project") as exc:
+            check_project_source("good", source.format(tmp=tmp_path), project)
+        assert str(tmp_path / "outside") in str(exc.value)
+        assert "--allow-outside-local-sources" in exc.value.fix
+
+    def test_allow_outside_returns_the_path(self, project, tmp_path):
+        outside = check_project_source("good", str(tmp_path / "outside"), project, True)
+
+        assert outside == tmp_path / "outside"
+
+    def test_rejects_source_linked_out_of_project(self, project, tmp_path):
+        (project / "skills" / "linked").symlink_to(tmp_path / "outside", target_is_directory=True)
+
+        with pytest.raises(UnsafePathError, match="is outside the project"):
+            check_project_source("linked", "./skills/linked", project)
+
+    def test_rejects_file_linked_out_of_project(self, project, tmp_path):
+        (project / "skills" / "good" / "notes.md").symlink_to(tmp_path / "outside" / "secret.txt")
+
+        with pytest.raises(UnsafePathError, match="links outside the project") as exc:
+            check_project_source("good", "./skills/good", project)
+        assert "notes.md" in str(exc.value)
 
 
 class TestSkillVersionIsChecked:

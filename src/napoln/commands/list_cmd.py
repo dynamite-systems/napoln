@@ -212,7 +212,7 @@ def run_list(
     if not global_only:
         project_path = Path.cwd() / NAPOLN_DIR / "manifest.toml"
         if project_path.exists() and project_path.resolve() != global_path.resolve():
-            project_mf = manifest.read_manifest(project_path)
+            project_mf = manifest.read_manifest(project_path, Path.cwd())
 
     if json_output:
         output.print_json(_build_json(global_mf, project_mf))

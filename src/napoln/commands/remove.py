@@ -60,7 +60,7 @@ def run_remove(
     """
     napoln_home = get_napoln_home()
     manifest_path = manifest.get_manifest_path(napoln_home, scope, project_root)
-    mf = manifest.read_manifest(manifest_path)
+    mf = manifest.read_manifest(manifest_path, project_root if scope == "project" else None)
 
     # Resolve --from-source to names and merge with explicit names
     from_source_names = []

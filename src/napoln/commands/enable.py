@@ -41,6 +41,7 @@ def _place_skill_for_agent(
     home: Path,
     scope: str,
     project_root: Path | None,
+    allow_outside_sources: bool = False,
 ) -> str | None:
     """Place a single skill for an agent.
 
@@ -52,10 +53,23 @@ def _place_skill_for_agent(
         home: User home path.
         scope: "global" or "project".
         project_root: Project root for project scope.
+        allow_outside_sources: Allow a project manifest's local source to
+            resolve outside the project.
 
     Returns:
         Link mode on success, None on failure.
     """
+    if scope == "project" and project_root is not None:
+        try:
+            outside = resolver.check_project_source(
+                skill_name, skill_entry.source, project_root, allow_outside_sources
+            )
+        except UnsafePathError as e:
+            output.error(str(e), cause=e.cause, fix=e.fix)
+            return None
+        if outside is not None:
+            output.warning(f"Using local source outside the project for '{skill_name}': {outside}")
+
     # Get store path - will re-fetch if needed
     try:
         store_path = resolver.ensure_stored(
@@ -90,6 +104,7 @@ def run_enable(
     agent_ids: list[str] | None,
     scope: str = "global",
     project_root: Path | None = None,
+    allow_outside_sources: bool = False,
 ) -> int:
     """Execute the enable command.
 
@@ -97,6 +112,8 @@ def run_enable(
         agent_ids: Specific agent IDs to enable, or None to pick interactively.
         scope: "global" or "project".
         project_root: Project root for project scope.
+        allow_outside_sources: Allow local sources in the project manifest
+            that resolve outside the project.
 
     Returns:
         Exit code (0=success, 1=error).
@@ -133,7 +150,7 @@ def run_enable(
 
     # Load manifest
     manifest_path = manifest.get_manifest_path(napoln_home, scope, project_root)
-    mf = manifest.read_manifest(manifest_path)
+    mf = manifest.read_manifest(manifest_path, project_root if scope == "project" else None)
 
     if not mf.skills:
         output.info("No skills installed.")
@@ -180,12 +197,17 @@ def run_enable(
                 home,
                 scope,
                 project_root,
+                allow_outside_sources,
             )
             if link_mode:
                 output.success(f"Enabled '{choice.name}' for {agent.display_name}")
                 # Update manifest
                 skill_entry.agents[agent.id] = manifest.AgentPlacement(
-                    path=str(agent.skill_path(home, choice.name, scope, project_root)),
+                    path=manifest.placement_record(
+                        agent.skill_path(home, choice.name, scope, project_root),
+                        scope,
+                        project_root,
+                    ),
                     link_mode=link_mode,
                     scope=scope,
                 )
