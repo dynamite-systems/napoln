@@ -87,8 +87,9 @@ class TestPlaceSkill:
             ReflinkImpossibleError("EXDEV"),
             NotImplementedError(),
             OSError("EINVAL"),
+            UnicodeEncodeError("utf-8", "bad\udcff", 3, 4, "surrogates not allowed"),
         ],
-        ids=["unmapped-errno", "impossible", "not-implemented", "oserror"],
+        ids=["unmapped-errno", "impossible", "not-implemented", "oserror", "unencodable-path"],
     )
     def test_falls_back_to_copy_when_reflink_fails(self, tmp_path, store_skill, monkeypatch, error):
         """Any reflink failure, including its bare Exception for unmapped errnos, copies."""

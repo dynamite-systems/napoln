@@ -20,7 +20,8 @@ def _reflink_copy(src: Path, dst: Path) -> None:
 
     Every reflink failure is raised as OSError so callers fall back to a copy.
     The reflink package raises a bare ``Exception`` for errno values it does not
-    map, such as ENOTSUP from clonefile on non-APFS macOS volumes. Subclasses of
+    map, such as ENOTSUP from clonefile on non-APFS macOS volumes, and
+    ``UnicodeEncodeError`` for paths that are not valid UTF-8. Other subclasses of
     ``Exception`` outside its documented failure modes still propagate.
     """
     try:
@@ -31,9 +32,14 @@ def _reflink_copy(src: Path, dst: Path) -> None:
     try:
         from reflink.error import ReflinkImpossibleError
 
-        _reflink_errors = (OSError, NotImplementedError, ReflinkImpossibleError)
+        _reflink_errors = (
+            OSError,
+            NotImplementedError,
+            UnicodeEncodeError,
+            ReflinkImpossibleError,
+        )
     except ImportError:
-        _reflink_errors = (OSError, NotImplementedError)
+        _reflink_errors = (OSError, NotImplementedError, UnicodeEncodeError)
 
     try:
         reflink_mod.reflink(str(src), str(dst))

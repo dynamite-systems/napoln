@@ -108,7 +108,14 @@ def parse_source(source: str) -> ParsedSource:
     """
     # Local path
     if source.startswith(("./", "../", "/")):
-        local_path = Path(source).resolve()
+        try:
+            local_path = Path(source).resolve()
+        except RuntimeError as e:
+            raise ResolverError(
+                f"Could not resolve local path: {source}",
+                cause=str(e),
+                fix="Check the path for a symlink loop.",
+            ) from e
         return ParsedSource(
             source_type=SourceType.LOCAL,
             host="",
@@ -616,9 +623,9 @@ def _read_frontmatter(skill_dir: Path) -> dict | None:
     """Return the parsed SKILL.md frontmatter, or None if it is missing or malformed.
 
     For malformed input, ``yaml.safe_load`` raises ``ValueError``, ``KeyError``,
-    ``IndexError``, ``AttributeError`` or ``RecursionError`` as well as
-    ``yaml.YAMLError``, for example on invalid dates or tagged scalars such as
-    ``!!bool maybe``.
+    ``IndexError``, ``AttributeError``, ``OverflowError`` or ``RecursionError``
+    as well as ``yaml.YAMLError``, for example on invalid dates, oversized
+    base-60 floats or tagged scalars such as ``!!bool maybe``.
     """
     try:
         content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -631,7 +638,14 @@ def _read_frontmatter(skill_dir: Path) -> dict | None:
         return None
     try:
         frontmatter = yaml.safe_load(content[3:end])
-    except (yaml.YAMLError, ValueError, LookupError, AttributeError, RecursionError):
+    except (
+        yaml.YAMLError,
+        ValueError,
+        LookupError,
+        AttributeError,
+        OverflowError,
+        RecursionError,
+    ):
         return None
     return frontmatter if isinstance(frontmatter, dict) else None
 
@@ -640,11 +654,12 @@ def _frontmatter_str(value: object, default: str) -> str:
     """Return str(value), or default if it cannot be converted.
 
     str() raises ValueError for integers past Python's digit limit, which a
-    hexadecimal YAML scalar can reach.
+    hexadecimal YAML scalar can reach, and RecursionError for lists nested
+    deeply through YAML aliases.
     """
     try:
         return str(value)
-    except ValueError:
+    except (ValueError, RecursionError):
         return default
 
 

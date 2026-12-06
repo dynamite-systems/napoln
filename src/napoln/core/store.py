@@ -86,6 +86,12 @@ def store_skill(
 
         # Atomic rename
         temp_path.rename(store_path)
+    except RecursionError as e:
+        raise StoreError(
+            f"Cannot store {skill_name}: its directory tree is too deeply nested",
+            cause=str(e),
+            fix="Flatten the skill's directory structure.",
+        ) from e
     finally:
         if temp_path.exists():
             shutil.rmtree(temp_path, ignore_errors=True)
