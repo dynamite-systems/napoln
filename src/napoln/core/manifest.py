@@ -359,19 +359,46 @@ def check_entry(
     }
 
 
+def is_global_manifest(napoln_home: Path, project_root: Path) -> bool:
+    """Return True if the project's manifest is napoln's global manifest.
+
+    With the default napoln home, the home directory's project manifest is
+    the global manifest. Existing files and directories are compared by
+    identity, so different spellings of one path on a case-insensitive
+    filesystem still match.
+
+    Raises:
+        ManifestError: If either path cannot be resolved.
+    """
+    project_manifest = get_manifest_path(napoln_home, "project", project_root)
+    global_manifest = get_manifest_path(napoln_home)
+    try:
+        for a, b in (
+            (project_manifest, global_manifest),
+            (project_manifest.parent, global_manifest.parent),
+        ):
+            if a.exists() and b.exists():
+                return a.samefile(b)
+        return project_manifest.resolve() == global_manifest.resolve()
+    except (OSError, RuntimeError) as e:
+        raise ManifestError(
+            f"Could not resolve the project manifest: {project_manifest}",
+            cause=str(e),
+            fix="Check .napoln/ in this directory for a broken or looping symlink.",
+        ) from e
+
+
 def check_project_root(napoln_home: Path, project_root: Path) -> None:
     """Check that a project's manifest is not napoln's global manifest.
 
-    With the default napoln home, running a project command from the home
-    directory would otherwise treat the global manifest as a project one.
-
     Raises:
-        ManifestError: If both manifests are the same file.
+        ManifestError: If both manifests are the same file, or a path
+            cannot be resolved.
     """
-    project_manifest = get_manifest_path(napoln_home, "project", project_root)
-    if project_manifest.resolve() == get_manifest_path(napoln_home).resolve():
+    if is_global_manifest(napoln_home, project_root):
         raise ManifestError(
-            f"The project manifest here is napoln's global manifest: {project_manifest}",
+            "The project manifest here is napoln's global manifest: "
+            f"{get_manifest_path(napoln_home, 'project', project_root)}",
             cause=f"{project_root} is the directory that holds napoln's home",
             fix="Run the command from a project directory, or without -p.",
         )

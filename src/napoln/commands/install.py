@@ -7,7 +7,7 @@ from pathlib import Path
 from napoln import output
 from napoln.core import linker, manifest, resolver
 from napoln.core.home import NAPOLN_DIR, get_napoln_home
-from napoln.errors import NapolnError, PlacementError, UnsafePathError
+from napoln.errors import ManifestError, NapolnError, PlacementError, UnsafePathError
 
 
 def _sync_manifest(
@@ -111,10 +111,9 @@ def run_install(
     total_errors = 0
     total_skills = 0
 
-    global_path = manifest.get_manifest_path(napoln_home)
-
     # Global manifest
     if not project_only:
+        global_path = manifest.get_manifest_path(napoln_home)
         global_mf = manifest.read_manifest(global_path)
         if global_mf.skills:
             synced, errors = _sync_manifest(global_mf, "global", dry_run)
@@ -133,7 +132,15 @@ def run_install(
     if not global_only:
         project_root = Path.cwd()
         project_path = project_root / NAPOLN_DIR / "manifest.toml"
-        if project_path.exists() and project_path.resolve() != global_path.resolve():
+        try:
+            use_project = project_path.exists() and not manifest.is_global_manifest(
+                napoln_home, project_root
+            )
+        except ManifestError as e:
+            output.error(str(e), cause=e.cause, fix=e.fix)
+            total_errors += 1
+            use_project = False
+        if use_project:
             project_mf = manifest.read_manifest(project_path, project_root)
             if project_mf.skills:
                 synced, errors = _sync_manifest(

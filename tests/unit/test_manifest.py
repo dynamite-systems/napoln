@@ -10,6 +10,8 @@ from napoln.core.manifest import (
     Manifest,
     SkillEntry,
     add_skill_to_manifest,
+    check_project_root,
+    is_global_manifest,
     placement_record,
     read_manifest,
     remove_skill_from_manifest,
@@ -299,6 +301,56 @@ class TestProjectPlacementPaths:
         _write_project_manifest(path, absolute)
 
         assert read_manifest(path).skills["my-skill"].agents["claude-code"].path == absolute
+
+
+class TestIsGlobalManifest:
+    """A project command must not treat the global manifest as a project manifest."""
+
+    def test_home_directory_with_default_napoln_home(self, tmp_path):
+        napoln_home = tmp_path / ".napoln"
+        napoln_home.mkdir()
+
+        assert is_global_manifest(napoln_home, tmp_path)
+        with pytest.raises(ManifestError, match="global manifest"):
+            check_project_root(napoln_home, tmp_path)
+
+    def test_other_project(self, tmp_path):
+        napoln_home = tmp_path / "home" / ".napoln"
+        (tmp_path / "project" / ".napoln").mkdir(parents=True)
+        napoln_home.mkdir(parents=True)
+
+        assert not is_global_manifest(napoln_home, tmp_path / "project")
+        check_project_root(napoln_home, tmp_path / "project")
+
+    def test_manifest_linked_to_the_global_manifest(self, tmp_path):
+        napoln_home = tmp_path / "home" / ".napoln"
+        napoln_home.mkdir(parents=True)
+        (napoln_home / "manifest.toml").write_text("")
+        (tmp_path / "project" / ".napoln").mkdir(parents=True)
+        (tmp_path / "project" / ".napoln" / "manifest.toml").symlink_to(
+            napoln_home / "manifest.toml"
+        )
+
+        assert is_global_manifest(napoln_home, tmp_path / "project")
+
+    def test_differently_cased_napoln_home(self, tmp_path):
+        (tmp_path / ".napoln").mkdir()
+        if not (tmp_path / ".NAPOLN").exists():
+            pytest.skip("filesystem is case-sensitive")
+
+        assert is_global_manifest(tmp_path / ".NAPOLN", tmp_path)
+
+    def test_symlink_loop_is_not_the_global_manifest(self, tmp_path):
+        napoln_home = tmp_path / "home" / ".napoln"
+        napoln_home.mkdir(parents=True)
+        project = tmp_path / "project"
+        project.mkdir()
+        (project / ".napoln").symlink_to(project / ".napoln")
+
+        try:
+            assert not is_global_manifest(napoln_home, project)
+        except ManifestError as e:
+            assert "Could not resolve" in str(e)
 
 
 class TestAddSkillToManifest:
