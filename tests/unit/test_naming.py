@@ -165,6 +165,18 @@ class TestResolveInstallId:
         assert r.existing is None
         assert r.collision_with == "github.com/o/r/skills/beta"
 
+    def test_same_name_still_present_at_path_with_at_sign_namespaces(self, tmp_path):
+        mf = Manifest()
+        mf.skills["beta"] = _entry(source="github.com/o/r/bundles@v2/beta", name="beta")
+        resolved = self._in_checkout(
+            tmp_path, "bundle/skills/beta", "bundles@v2/beta", "bundle/skills/beta"
+        )
+
+        r = resolve_install_id(mf, resolved, "beta")
+
+        assert r.install_id == "o.r:beta"
+        assert r.collision_with == "github.com/o/r/bundles@v2/beta"
+
     def test_same_name_from_different_repo_still_namespaces(self):
         mf = Manifest()
         mf.skills["beta"] = _entry(source="github.com/o/r/skills/beta", name="beta")

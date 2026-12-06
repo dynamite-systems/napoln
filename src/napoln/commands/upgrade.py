@@ -276,6 +276,6 @@ def _rediscover_moved_skill(
             f"and {len(candidates)} skills named '{upstream_name}' were found elsewhere in it",
             fix=f"Re-add the skill from the intended location:\n{paths}",
         )
-    if result.skill_dir.name != upstream_name:
+    if result.source_id == repo_source or result.skill_dir.name != upstream_name:
         raise not_found
     return result

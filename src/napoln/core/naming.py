@@ -83,7 +83,10 @@ def _moved_within_repo(source: str, resolved: ResolvedSource) -> bool:
     checkout = resolved.skill_dir
     for _ in Path(resolved.source_id.removeprefix(repo_id).strip("/")).parts:
         checkout = checkout.parent
-    return not (checkout / parsed.path / "SKILL.md").is_file()
+    old_path = (
+        source.removeprefix(repo_id).strip("/") if source.startswith(repo_id) else parsed.path
+    )
+    return not (checkout / old_path / "SKILL.md").is_file()
 
 
 def namespace_for(resolved: ResolvedSource, skill_name: str) -> str:
