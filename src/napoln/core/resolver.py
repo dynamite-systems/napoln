@@ -626,6 +626,7 @@ def _find_skill_in_repo(repo_dir: Path, subpath: str) -> Path:
     # Convention: skills/ directory
     skills_dir = root / "skills"
     if skills_dir.is_dir():
+        ensure_within(repo_dir, skills_dir, "skills directory")
         skill_dirs = [d for d in skills_dir.iterdir() if d.is_dir() and (d / "SKILL.md").exists()]
         if len(skill_dirs) == 1:
             return skill_dirs[0]

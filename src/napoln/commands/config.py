@@ -264,17 +264,18 @@ def run_config_gc(dry_run: bool = False) -> int:
     # Collect all referenced store entries from both manifests
     referenced: set[str] = set()
 
-    global_manifest_path = manifest.get_manifest_path(napoln_home)
-    global_mf = manifest.read_manifest(global_manifest_path)
-    for name, entry in global_mf.skills.items():
-        referenced.add(f"{name}/{store.entry_dir_name(entry.version, entry.store_hash)}")
+    manifests = [manifest.read_manifest(manifest.get_manifest_path(napoln_home))]
 
     # Also check project manifest if present
     project_path = Path.cwd() / NAPOLN_DIR / "manifest.toml"
     if project_path.exists():
-        project_mf = manifest.read_manifest(project_path)
-        for name, entry in project_mf.skills.items():
+        manifests.append(manifest.read_manifest(project_path))
+
+    for mf in manifests:
+        for name, entry in mf.skills.items():
             referenced.add(f"{name}/{store.entry_dir_name(entry.version, entry.store_hash)}")
+            if "/" in entry.version:
+                referenced.add(f"{name}/{entry.version.split('/', 1)[0]}")
 
     store_dir = napoln_home / "store"
     if not store_dir.exists():

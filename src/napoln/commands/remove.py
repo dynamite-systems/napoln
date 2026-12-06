@@ -146,7 +146,10 @@ def _remove_single(
         if dry_run:
             output.would(f"remove placement {placement_path}")
         else:
-            if placement_path.exists():
+            if placement_path.is_symlink():
+                placement_path.unlink()
+                output.success(f"Removed placement: {placement_path}")
+            elif placement_path.exists():
                 shutil.rmtree(placement_path)
                 output.success(f"Removed placement: {placement_path}")
             else:

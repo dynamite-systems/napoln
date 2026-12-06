@@ -211,6 +211,17 @@ class TestMergeSkillSymlinks:
         assert (outside / "SKILL.md").read_text() == "victim"
         assert not (working / "added.md").exists()
 
+    def test_directory_where_a_file_belongs_aborts(self, merge_dirs, tmp_path):
+        (merge_dirs["new"] / "added.md").write_text("added")
+        blocker = merge_dirs["working"] / "added.md"
+        blocker.mkdir()
+        (blocker / "added.md").symlink_to(tmp_path / "outside-new.md")
+
+        with pytest.raises(UnsafePathError, match="Invalid file in placement"):
+            merge_skill(merge_dirs["working"], merge_dirs["base"], merge_dirs["new"])
+
+        assert not (tmp_path / "outside-new.md").exists()
+
 
 class TestHasConflictMarkers:
     """Conflict marker detection."""

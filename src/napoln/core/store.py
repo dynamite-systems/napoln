@@ -184,7 +184,7 @@ def iter_store_entries(napoln_home: Path) -> list[Path]:
     directories that older versions created for branch names with '/'.
     """
     store = napoln_home / "store"
-    if store.is_symlink() or not store.is_dir():
+    if not store.is_dir():
         return []
     entries: list[Path] = []
     for skill_dir in sorted(store.iterdir()):

@@ -68,7 +68,10 @@ def resolve_install_id(
         if install_id in manifest.skills:
             namespace, _, name = install_id.rpartition(":")
             digest = hashlib.sha256(resolved.source_id.encode("utf-8", "replace")).hexdigest()
-            install_id = f"{namespace}-{digest[:7]}:{name}"
+            size = 7
+            while f"{namespace}-{digest[:size]}:{name}" in manifest.skills and size < len(digest):
+                size += 1
+            install_id = f"{namespace}-{digest[:size]}:{name}"
         return InstallIdResolution(install_id, None, conflict.source)
 
     return InstallIdResolution(upstream_name, None, None)
@@ -99,12 +102,12 @@ def _moved_within_repo(source: str, resolved: ResolvedSource) -> bool:
         source.removeprefix(repo_id).strip("/") if source.startswith(repo_id) else parsed.path
     )
     try:
-        old_skill = ensure_within(
-            checkout, checkout / old_path, "recorded skill path", allow_root=True
+        old_skill_md = ensure_within(
+            checkout, checkout / old_path / "SKILL.md", "recorded skill path"
         )
     except UnsafePathError:
         return False
-    return not (old_skill / "SKILL.md").is_file()
+    return not old_skill_md.is_file()
 
 
 def namespace_for(resolved: ResolvedSource, skill_name: str) -> str:

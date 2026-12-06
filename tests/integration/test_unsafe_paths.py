@@ -390,6 +390,27 @@ class TestProjectManifestValues:
         _assert_clean_failure(result, "Invalid file in placement")
         assert victim.read_text() == "victim"
 
+    def test_upgrade_reports_provenance_errors(self, cli, project):
+        (project.placement / ".napoln").unlink()
+        (project.placement / ".napoln").mkdir()
+        source = Path(tomllib.loads(project.path.read_text())["skills"]["good"]["source"])
+        (source / "SKILL.md").write_text((source / "SKILL.md").read_text() + "\nnew line\n")
+
+        result = cli("upgrade", "good", "-p")
+
+        _assert_clean_failure(result, "Failed to write provenance")
+
+    def test_remove_unlinks_placement_symlink_inside_skills_dir(self, cli, project):
+        real = project.placement.parent / "real-good"
+        project.placement.rename(real)
+        project.placement.symlink_to(real, target_is_directory=True)
+
+        result = cli("remove", "good", "-p")
+
+        assert result.exit_code == 0, result.output
+        assert not project.placement.is_symlink()
+        assert (real / "SKILL.md").is_file()
+
     def test_install_reports_store_outside_store_dir(self, cli, project, tmp_path):
         shutil.rmtree(project.placement)
         store_dir = cli.napoln_home / "store" / "good"

@@ -224,13 +224,27 @@ class TestCheckTree:
         (tmp_path / "secret.txt").write_text("secret")
         return repo
 
-    def test_accepts_links_inside_repo(self, repo):
+    def test_accepts_file_links_inside_repo(self, repo):
         skill = repo / "skills" / "alpha"
         (skill / "ref.md").symlink_to(repo / "shared" / "ref.md")
-        (skill / "shared").symlink_to(repo / "shared", target_is_directory=True)
-        (skill / "loop").symlink_to(skill, target_is_directory=True)
+        (skill / "sub").mkdir()
+        (skill / "sub" / "ref.md").symlink_to(repo / "shared" / "ref.md")
 
         assert check_tree(repo, skill) == skill
+
+    @pytest.mark.parametrize("target", ["shared", "skills/alpha"], ids=["sibling", "loop"])
+    def test_rejects_directory_links_even_inside_repo(self, repo, target):
+        skill = repo / "skills" / "alpha"
+        (skill / "linked").symlink_to(repo / target, target_is_directory=True)
+
+        with pytest.raises(UnsafePathError) as exc:
+            check_tree(repo, skill)
+        assert "not supported" in exc.value.cause
+
+    def test_accepts_skill_directory_that_is_a_link_inside_repo(self, repo):
+        (repo / "skills" / "beta").symlink_to(repo / "skills" / "alpha", target_is_directory=True)
+
+        assert check_tree(repo, repo / "skills" / "beta")
 
     def test_rejects_file_link_outside_repo(self, repo, tmp_path):
         skill = repo / "skills" / "alpha"

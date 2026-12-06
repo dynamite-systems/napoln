@@ -106,6 +106,22 @@ def test_namespaced_id_taken_by_another_source_gets_a_hash():
     assert resolve_install_id(mf, second, "shared-name") == result
 
 
+def test_hashed_id_is_extended_until_unused():
+    import hashlib
+
+    first = _local_resolved("/a/My Skills/shared-name")
+    second = _local_resolved("/b/My-Skills/shared-name")
+    digest = hashlib.sha256(second.source_id.encode()).hexdigest()
+    mf = Manifest()
+    mf.skills["shared-name"] = _entry("/c/other/shared-name")
+    mf.skills["My-Skills:shared-name"] = _entry(first.source_id)
+    mf.skills[f"My-Skills-{digest[:7]}:shared-name"] = _entry("/d/third/shared-name")
+
+    result = resolve_install_id(mf, second, "shared-name")
+
+    assert result.install_id == f"My-Skills-{digest[:8]}:shared-name"
+
+
 def _entry(source: str, name: str = "", version: str = "1.0.0") -> SkillEntry:
     return SkillEntry(
         source=source,

@@ -294,6 +294,19 @@ class TestRepoIdentityIsChecked:
         assert not (tmp_path / "cache").exists()
 
 
+class TestSkillsDirIsContained:
+    def test_linked_skills_dir_outside_clone_raises(self, tmp_path):
+        clone = tmp_path / "clone"
+        clone.mkdir()
+        outside = tmp_path / "outside"
+        (outside / "a").mkdir(parents=True)
+        (outside / "a" / "SKILL.md").write_text("---\nname: a\ndescription: x\n---\n")
+        (clone / "skills").symlink_to(outside, target_is_directory=True)
+
+        with pytest.raises(UnsafePathError, match="Invalid skills directory"):
+            resolver._find_skill_in_repo(clone, "")
+
+
 class TestRepoSubpathIsContained:
     @pytest.mark.parametrize("subpath", ["../outside", "skills/../../outside", "/abs"])
     def test_subpath_outside_clone_raises(self, tmp_path, subpath):

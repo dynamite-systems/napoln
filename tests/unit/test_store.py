@@ -275,6 +275,25 @@ class TestUnsafeStorePaths:
         assert nested.parent == first.parent
         assert sorted(p.name for p in first.iterdir()) == ["SKILL.md"]
 
+    def test_gc_keeps_referenced_entry_from_older_nested_layout(
+        self, skill_builder, store_home, monkeypatch, tmp_path
+    ):
+        from napoln.commands.config import run_config_gc
+        from napoln.core import manifest
+
+        monkeypatch.setenv("NAPOLN_HOME", str(store_home))
+        monkeypatch.chdir(tmp_path)
+        legacy = store_home / "store" / "my-skill" / "1.0.0-abc1234" / "x-def5678"
+        legacy.mkdir(parents=True)
+        (legacy / "SKILL.md").write_text("old")
+        mf = manifest.Manifest()
+        manifest.add_skill_to_manifest(mf, "my-skill", "o/r", "1.0.0-abc1234/x", "def5678", {})
+        manifest.write_manifest(mf, store_home / "manifest.toml")
+
+        assert run_config_gc() == 0
+
+        assert (legacy / "SKILL.md").is_file()
+
     def test_finds_entry_from_older_nested_layout(self, skill_builder, store_home):
         skill_dir = skill_builder("my-skill")
         _, content_hash = store_skill(skill_dir, "my-skill", "1.0.0", store_home)

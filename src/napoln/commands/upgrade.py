@@ -240,13 +240,17 @@ def _upgrade_skill(
 
         # Only update provenance for clean placements
         if not placement_conflicted:
-            linker.write_provenance(
-                placement_path,
-                source,
-                new_version,
-                new_content_hash,
-                placement.link_mode,
-            )
+            try:
+                linker.write_provenance(
+                    placement_path,
+                    source,
+                    new_version,
+                    new_content_hash,
+                    placement.link_mode,
+                )
+            except (PlacementError, OSError) as e:
+                output.error(f"Failed to write provenance for '{skill_name}': {e}")
+                return 1
 
     if not dry_run:
         if has_conflicts:

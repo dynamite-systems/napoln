@@ -193,25 +193,27 @@ def check_child_path(path: Path, roots: list[Path], name: str, what: str, fix: s
 
 
 def check_tree(root: Path, top: Path, what: str = "skill directory") -> Path:
-    """Return top if it, and everything reachable under it, resolves inside root.
+    """Return top if it, and every symlink under it, resolves inside root.
 
-    Symlinked directories are followed, each real directory once, so files
-    outside root can never be read, hashed, or copied as part of top.
+    Files outside root can then never be read, hashed, or copied as part of
+    top. Symlinked directories under top are rejected: hashing does not
+    follow them but copying does, so the stored hash would not match.
 
     Raises:
-        UnsafePathError: If top or any symlink under it resolves outside root.
+        UnsafePathError: If top or any symlink under it resolves outside root,
+            or a directory under top is a symlink.
     """
-    seen: set[Path] = set()
-    pending = [top]
+    pending = [ensure_within(root, top, what, allow_root=True)]
     while pending:
         directory = pending.pop()
-        real = _resolve(ensure_within(root, directory, what, allow_root=True), what)
-        if real in seen:
-            continue
-        seen.add(real)
         for entry in directory.iterdir():
             if entry.is_symlink():
                 ensure_within(root, entry, f"symlink in {what}", allow_root=True)
-            if entry.is_dir():
+                if entry.is_dir():
+                    raise UnsafePathError(
+                        f"Invalid symlink in {what} {str(entry)!r}",
+                        cause="symlinked directories inside a skill are not supported",
+                    )
+            elif entry.is_dir():
                 pending.append(entry)
     return top
