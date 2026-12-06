@@ -507,6 +507,7 @@ class TestFrontmatterExtractionFallbacks:
             b"---\nversion: " + b"[" * 5000 + b"\n---\n# Hi",
             b"---\nversion: 0x" + b"f" * 4000 + b"\ndescription: 0x" + b"f" * 4000 + b"\n---\n",
             b"---\nversion: 1" + b":59" * 300 + b".5\ndescription: x\n---\n",
+            b"---\nversion: !!timestamp {=: 2024-01-01}\ndescription: x\n---\n",
         ],
         ids=[
             "yaml-syntax",
@@ -519,6 +520,7 @@ class TestFrontmatterExtractionFallbacks:
             "deeply-nested",
             "oversized-hex-int",
             "base60-float-overflow",
+            "tagged-timestamp-mapping",
         ],
     )
     @pytest.mark.usefixtures("default_int_digit_limit")

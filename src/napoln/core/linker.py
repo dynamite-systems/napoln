@@ -20,9 +20,13 @@ def _reflink_copy(src: Path, dst: Path) -> None:
 
     Every reflink failure is raised as OSError so callers fall back to a copy.
     The reflink package raises a bare ``Exception`` for errno values it does not
-    map, such as ENOTSUP from clonefile on non-APFS macOS volumes, and
-    ``UnicodeEncodeError`` for paths that are not valid UTF-8. Other subclasses of
-    ``Exception`` outside its documented failure modes still propagate.
+    map, such as ENOTSUP from clonefile on non-APFS macOS volumes. Other
+    subclasses of ``Exception`` outside its documented failure modes still
+    propagate.
+
+    Raises:
+        PlacementError: If a path is not valid UTF-8. A copy could not be
+            recorded in provenance either, so nothing is placed.
     """
     try:
         import reflink as reflink_mod
@@ -32,19 +36,20 @@ def _reflink_copy(src: Path, dst: Path) -> None:
     try:
         from reflink.error import ReflinkImpossibleError
 
-        _reflink_errors = (
-            OSError,
-            NotImplementedError,
-            UnicodeEncodeError,
-            ReflinkImpossibleError,
-        )
+        _reflink_errors = (OSError, NotImplementedError, ReflinkImpossibleError)
     except ImportError:
-        _reflink_errors = (OSError, NotImplementedError, UnicodeEncodeError)
+        _reflink_errors = (OSError, NotImplementedError)
 
     try:
         reflink_mod.reflink(str(src), str(dst))
     except _reflink_errors:
         raise OSError("reflink not supported")
+    except UnicodeEncodeError as e:
+        raise PlacementError(
+            f"Cannot place {src.name}: the path is not valid UTF-8",
+            cause=str(e),
+            fix="Install from a path whose name is valid UTF-8.",
+        ) from e
     except Exception as e:
         if type(e) is not Exception:
             raise

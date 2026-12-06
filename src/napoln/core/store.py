@@ -22,7 +22,7 @@ def get_store_dir(napoln_home: Path) -> Path:
 
 
 def _hash_skill(skill_dir: Path, skill_name: str) -> str:
-    """Hash a skill directory, raising StoreError if a file name is not valid UTF-8."""
+    """Hash a skill directory, raising StoreError for names or trees it cannot hash."""
     try:
         return hash_skill(skill_dir)
     except UnicodeEncodeError as e:
@@ -30,6 +30,12 @@ def _hash_skill(skill_dir: Path, skill_name: str) -> str:
             f"Cannot store {skill_name}: a file name is not valid UTF-8",
             cause=str(e),
             fix="Rename the file so its name is valid UTF-8.",
+        ) from e
+    except RecursionError as e:
+        raise StoreError(
+            f"Cannot store {skill_name}: its directory tree is too deeply nested",
+            cause=str(e),
+            fix="Flatten the skill's directory structure.",
         ) from e
 
 

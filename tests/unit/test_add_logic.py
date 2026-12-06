@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tomllib
 
 import pytest
@@ -104,6 +105,41 @@ class TestInstallSingleSkillFailures:
 
         assert code == 1
         assert message in capsys.readouterr().err
+        assert not manifest_path.exists()
+
+    def test_non_utf8_skill_dir_places_nothing(self, tmp_path, tmp_home, napoln_home, capsys):
+        """A rejected add must not leave an untracked SKILL.md where the agent can see it."""
+        name = os.fsdecode(b"bad\xffskill")
+        skill_dir = tmp_path / "skills" / name
+        try:
+            skill_dir.mkdir(parents=True)
+        except OSError:
+            pytest.skip("filesystem rejects non-UTF-8 file names")
+        (skill_dir / "SKILL.md").write_text("---\nname: x\ndescription: x\n---\n# Hi")
+        resolved = ResolvedSource(
+            source_type=SourceType.LOCAL,
+            source_id=str(skill_dir),
+            skill_dir=skill_dir,
+            version="1.0.0",
+        )
+        manifest_path = napoln_home / "manifest.toml"
+
+        code = _install_single_skill(
+            resolved,
+            name,
+            [AGENTS["claude-code"]],
+            napoln_home,
+            tmp_home,
+            "global",
+            None,
+            manifest.Manifest(),
+            manifest_path,
+            False,
+        )
+
+        assert code == 1
+        assert "Failed to place" in capsys.readouterr().err
+        assert not list((tmp_home / ".claude").rglob("SKILL.md"))
         assert not manifest_path.exists()
 
 

@@ -87,9 +87,8 @@ class TestPlaceSkill:
             ReflinkImpossibleError("EXDEV"),
             NotImplementedError(),
             OSError("EINVAL"),
-            UnicodeEncodeError("utf-8", "bad\udcff", 3, 4, "surrogates not allowed"),
         ],
-        ids=["unmapped-errno", "impossible", "not-implemented", "oserror", "unencodable-path"],
+        ids=["unmapped-errno", "impossible", "not-implemented", "oserror"],
     )
     def test_falls_back_to_copy_when_reflink_fails(self, tmp_path, store_skill, monkeypatch, error):
         """Any reflink failure, including its bare Exception for unmapped errnos, copies."""
@@ -103,6 +102,20 @@ class TestPlaceSkill:
         assert place_skill(store_skill, target) == "copy"
         assert (target / "SKILL.md").read_text() == "# Hello"
         assert (target / "scripts" / "run.sh").read_text() == "#!/bin/bash"
+
+    def test_unencodable_path_places_nothing(self, tmp_path, store_skill, monkeypatch):
+        """A path reflink cannot encode fails before any file is copied."""
+
+        def unencodable(src: str, dst: str) -> None:
+            raise UnicodeEncodeError("utf-8", "bad\udcff", 3, 4, "surrogates not allowed")
+
+        monkeypatch.setattr("reflink.reflink", unencodable)
+        target = tmp_path / "target" / "my-skill"
+
+        with pytest.raises(PlacementError, match="not valid UTF-8"):
+            place_skill(store_skill, target)
+
+        assert not any(p.is_file() for p in target.rglob("*"))
 
 
 class TestCloneFile:

@@ -75,14 +75,20 @@ class TestStoreSkill:
 
         assert list((store_home / "store" / "my-skill").iterdir()) == []
 
-    def test_too_deep_tree_raises_store_error(self, skill_builder, store_home, monkeypatch):
-        """shutil.copytree recurses per directory, so a deep enough tree exhausts the stack."""
+    @pytest.mark.parametrize(
+        "recursive_step", ["napoln.core.store.hash_skill", "napoln.core.store.shutil.copytree"]
+    )
+    def test_too_deep_tree_raises_store_error(
+        self, skill_builder, store_home, monkeypatch, recursive_step
+    ):
+        """Hashing and copying recurse per directory, so a deep enough tree exhausts the stack."""
         skill_dir = skill_builder("my-skill")
+        (store_home / "store" / "my-skill").mkdir(parents=True)
 
-        def deep_copytree(*_args, **_kwargs):
+        def too_deep(*_args, **_kwargs):
             raise RecursionError("maximum recursion depth exceeded")
 
-        monkeypatch.setattr("napoln.core.store.shutil.copytree", deep_copytree)
+        monkeypatch.setattr(recursive_step, too_deep)
 
         with pytest.raises(StoreError, match="too deeply nested"):
             store_skill(skill_dir, "my-skill", "1.0.0", store_home)

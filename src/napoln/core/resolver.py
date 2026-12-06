@@ -623,9 +623,9 @@ def _read_frontmatter(skill_dir: Path) -> dict | None:
     """Return the parsed SKILL.md frontmatter, or None if it is missing or malformed.
 
     For malformed input, ``yaml.safe_load`` raises ``ValueError``, ``KeyError``,
-    ``IndexError``, ``AttributeError``, ``OverflowError`` or ``RecursionError``
-    as well as ``yaml.YAMLError``, for example on invalid dates, oversized
-    base-60 floats or tagged scalars such as ``!!bool maybe``.
+    ``IndexError``, ``AttributeError``, ``TypeError``, ``OverflowError`` or
+    ``RecursionError`` as well as ``yaml.YAMLError``, for example on invalid
+    dates, oversized base-60 floats or tagged scalars such as ``!!bool maybe``.
     """
     try:
         content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -643,6 +643,7 @@ def _read_frontmatter(skill_dir: Path) -> dict | None:
         ValueError,
         LookupError,
         AttributeError,
+        TypeError,
         OverflowError,
         RecursionError,
     ):
