@@ -153,14 +153,14 @@ def run_add(
         )
         if code > worst_exit:
             worst_exit = code
-        if code <= 2:
+        if code != 1:
             installed_count += 1
 
-    if dry_run:
+    if dry_run and installed_count:
         output.would("update manifest")
         output.dry_run_footer()
 
-    if len(resolved_list) > 1 and not dry_run:
+    if len(resolved_list) > 1 and not dry_run and installed_count:
         output.success(f"Installed {installed_count} skill(s) from {source}")
 
     return worst_exit
