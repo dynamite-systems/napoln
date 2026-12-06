@@ -1,14 +1,18 @@
 """Tests for napoln.core.resolver — source parsing and resolution."""
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from napoln.core import resolver
 from napoln.core.resolver import (
+    DEFAULT_VERSION,
     ParsedSource,
+    _extract_version,
     _fetch_sentinel,
     _should_fetch,
+    extract_description,
     parse_source,
     resolve_local,
 )
@@ -31,6 +35,17 @@ def _local_parsed(path, original=None):
 
 class TestParseSource:
     """Source identifier parsing."""
+
+    def test_symlink_loop_in_local_path_raises_resolver_error(self, monkeypatch):
+        """Python 3.11 and 3.12 raise RuntimeError from Path.resolve() on a symlink loop."""
+
+        def symlink_loop(self, strict=False):
+            raise RuntimeError(f"Symlink loop from {str(self)!r}")
+
+        monkeypatch.setattr(Path, "resolve", symlink_loop)
+
+        with pytest.raises(ResolverError, match="Could not resolve local path"):
+            parse_source("./looped")
 
     @pytest.mark.parametrize(
         "source, expected_type, expected_host, expected_owner, expected_repo",
@@ -474,3 +489,59 @@ class TestResolveGitLatestTagFallback:
             resolver.resolve_git(
                 self._parsed(), product_repo_cache, "*", installed_ref="pre-skills"
             )
+
+
+class TestFrontmatterExtractionFallbacks:
+    """Unparseable SKILL.md frontmatter falls back to defaults instead of crashing."""
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            b"---\n[invalid yaml\n---\n# Hi",
+            b"---\nversion: 2024-13-01\ndescription: x\n---\n# Hi",
+            b"---\nversion: !!int abc\ndescription: x\n---\n# Hi",
+            b"---\nversion: 1.0.0\ndescription: \xff\xfe\n---\n# Hi",
+            b"---\nversion: !!bool maybe\ndescription: x\n---\n# Hi",
+            b"---\nversion: !!float\ndescription: x\n---\n# Hi",
+            b"---\nversion: !!timestamp abc\ndescription: x\n---\n# Hi",
+            b"---\nversion: " + b"[" * 5000 + b"\n---\n# Hi",
+            b"---\nversion: 0x" + b"f" * 4000 + b"\ndescription: 0x" + b"f" * 4000 + b"\n---\n",
+            b"---\nversion: 1" + b":59" * 300 + b".5\ndescription: x\n---\n",
+            b"---\nversion: !!timestamp {=: 2024-01-01}\ndescription: x\n---\n",
+        ],
+        ids=[
+            "yaml-syntax",
+            "invalid-date",
+            "invalid-tagged-int",
+            "invalid-utf8",
+            "invalid-tagged-bool",
+            "empty-tagged-float",
+            "invalid-tagged-timestamp",
+            "deeply-nested",
+            "oversized-hex-int",
+            "base60-float-overflow",
+            "tagged-timestamp-mapping",
+        ],
+    )
+    @pytest.mark.usefixtures("default_int_digit_limit")
+    def test_malformed_frontmatter(self, tmp_path, content):
+        (tmp_path / "SKILL.md").write_bytes(content)
+
+        assert _extract_version(tmp_path) == DEFAULT_VERSION
+        assert extract_description(tmp_path) == ""
+
+    def test_unprintable_frontmatter_values_fall_back(self, tmp_path, monkeypatch):
+        """Values str() cannot convert, such as deeply nested aliases, use the defaults."""
+
+        class Unprintable:
+            def __str__(self) -> str:
+                raise RecursionError("maximum recursion depth exceeded")
+
+        (tmp_path / "SKILL.md").write_text("---\nversion: x\ndescription: x\n---\n# Hi")
+        monkeypatch.setattr(
+            "napoln.core.resolver.yaml.safe_load",
+            lambda _text: {"version": Unprintable(), "description": Unprintable()},
+        )
+
+        assert _extract_version(tmp_path) == DEFAULT_VERSION
+        assert extract_description(tmp_path) == ""

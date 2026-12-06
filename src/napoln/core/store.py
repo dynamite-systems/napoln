@@ -21,6 +21,24 @@ def get_store_dir(napoln_home: Path) -> Path:
     return store
 
 
+def _hash_skill(skill_dir: Path, skill_name: str) -> str:
+    """Hash a skill directory, raising StoreError for names or trees it cannot hash."""
+    try:
+        return hash_skill(skill_dir)
+    except UnicodeEncodeError as e:
+        raise StoreError(
+            f"Cannot store {skill_name}: a file name is not valid UTF-8",
+            cause=str(e),
+            fix="Rename the file so its name is valid UTF-8.",
+        ) from e
+    except RecursionError as e:
+        raise StoreError(
+            f"Cannot store {skill_name}: its directory tree is too deeply nested",
+            cause=str(e),
+            fix="Flatten the skill's directory structure.",
+        ) from e
+
+
 def store_skill(
     skill_dir: Path, skill_name: str, version: str, napoln_home: Path
 ) -> tuple[Path, str]:
@@ -39,15 +57,18 @@ def store_skill(
 
     Returns:
         Tuple of (store_path, hash_prefix).
+
+    Raises:
+        StoreError: If an existing entry is corrupt or a file name is not valid UTF-8.
     """
     store = get_store_dir(napoln_home)
-    content_hash = hash_skill(skill_dir)
+    content_hash = _hash_skill(skill_dir, skill_name)
     version_dir_name = f"{version}-{content_hash}"
     store_path = store / skill_name / version_dir_name
 
     if store_path.exists():
         # Already stored — verify integrity
-        existing_hash = hash_skill(store_path)
+        existing_hash = _hash_skill(store_path, skill_name)
         if existing_hash != content_hash:
             raise StoreError(
                 f"Store corruption detected for {skill_name}/{version_dir_name}",
@@ -71,10 +92,15 @@ def store_skill(
 
         # Atomic rename
         temp_path.rename(store_path)
-    except Exception:
+    except RecursionError as e:
+        raise StoreError(
+            f"Cannot store {skill_name}: its directory tree is too deeply nested",
+            cause=str(e),
+            fix="Flatten the skill's directory structure.",
+        ) from e
+    finally:
         if temp_path.exists():
-            shutil.rmtree(temp_path)
-        raise
+            shutil.rmtree(temp_path, ignore_errors=True)
 
     return store_path, content_hash
 

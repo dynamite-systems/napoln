@@ -16,7 +16,18 @@ from napoln.errors import PlacementError
 
 
 def _reflink_copy(src: Path, dst: Path) -> None:
-    """Attempt a reflink (copy-on-write) clone of a single file."""
+    """Attempt a reflink (copy-on-write) clone of a single file.
+
+    Every reflink failure is raised as OSError so callers fall back to a copy.
+    The reflink package raises a bare ``Exception`` for errno values it does not
+    map, such as ENOTSUP from clonefile on non-APFS macOS volumes. Other
+    subclasses of ``Exception`` outside its documented failure modes still
+    propagate.
+
+    Raises:
+        PlacementError: If a path is not valid UTF-8. A copy could not be
+            recorded in provenance either, so nothing is placed.
+    """
     try:
         import reflink as reflink_mod
     except ImportError:
@@ -33,6 +44,16 @@ def _reflink_copy(src: Path, dst: Path) -> None:
         reflink_mod.reflink(str(src), str(dst))
     except _reflink_errors:
         raise OSError("reflink not supported")
+    except UnicodeEncodeError as e:
+        raise PlacementError(
+            f"Cannot place {src.name}: the path is not valid UTF-8",
+            cause=str(e),
+            fix="Install from a path whose name is valid UTF-8.",
+        ) from e
+    except Exception as e:
+        if type(e) is not Exception:
+            raise
+        raise OSError(f"reflink failed: {e}") from e
 
 
 def clone_file(src: Path, dst: Path) -> str:
@@ -132,7 +153,12 @@ def write_provenance(
     store_hash: str,
     link_mode: str,
 ) -> None:
-    """Write the napoln provenance file to a placement."""
+    """Write the napoln provenance file to a placement.
+
+    Raises:
+        PlacementError: If the provenance cannot be encoded, such as a source
+            path containing non-UTF-8 bytes.
+    """
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     provenance = (
         f'source = "{source}"\n'
@@ -142,7 +168,14 @@ def write_provenance(
         f'installed = "{now}"\n'
         f'napoln_version = "{__version__}"\n'
     )
-    (target_dir / NAPOLN_DIR).write_text(provenance)
+    try:
+        (target_dir / NAPOLN_DIR).write_text(provenance)
+    except UnicodeEncodeError as e:
+        raise PlacementError(
+            f"Cannot write provenance for {target_dir}",
+            cause=str(e),
+            fix="Install from a path whose name is valid UTF-8.",
+        ) from e
 
 
 def restore_placement(

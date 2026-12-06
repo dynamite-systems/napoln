@@ -1,5 +1,8 @@
 """Tests for napoln.core.store — content-addressed store operations."""
 
+import os
+from pathlib import Path
+
 import pytest
 
 from napoln.core.store import (
@@ -8,6 +11,7 @@ from napoln.core.store import (
     store_skill,
     verify_store_entry,
 )
+from napoln.errors import StoreError
 
 
 @pytest.fixture
@@ -51,6 +55,70 @@ class TestStoreSkill:
 
         assert path1 != path2
         assert hash1 != hash2
+
+    @pytest.mark.parametrize(
+        "exc",
+        [OSError("disk full"), KeyboardInterrupt()],
+        ids=["os-error", "interrupted"],
+    )
+    def test_failed_store_leaves_no_temp_dir(self, skill_builder, store_home, monkeypatch, exc):
+        """A failure after copying must not leave a partial temp entry behind."""
+        skill_dir = skill_builder("my-skill")
+
+        def failing_rename(self, target):
+            raise exc
+
+        monkeypatch.setattr(Path, "rename", failing_rename)
+
+        with pytest.raises(type(exc)):
+            store_skill(skill_dir, "my-skill", "1.0.0", store_home)
+
+        assert list((store_home / "store" / "my-skill").iterdir()) == []
+
+    @pytest.mark.parametrize(
+        "recursive_step", ["napoln.core.store.hash_skill", "napoln.core.store.shutil.copytree"]
+    )
+    def test_too_deep_tree_raises_store_error(
+        self, skill_builder, store_home, monkeypatch, recursive_step
+    ):
+        """Hashing and copying recurse per directory, so a deep enough tree exhausts the stack."""
+        skill_dir = skill_builder("my-skill")
+        (store_home / "store" / "my-skill").mkdir(parents=True)
+
+        def too_deep(*_args, **_kwargs):
+            raise RecursionError("maximum recursion depth exceeded")
+
+        monkeypatch.setattr(recursive_step, too_deep)
+
+        with pytest.raises(StoreError, match="too deeply nested"):
+            store_skill(skill_dir, "my-skill", "1.0.0", store_home)
+
+        assert list((store_home / "store" / "my-skill").iterdir()) == []
+
+    def test_non_utf8_file_name_raises_store_error(self, skill_builder, store_home):
+        skill_dir = skill_builder("my-skill")
+        try:
+            (skill_dir / os.fsdecode(b"bad\xff.txt")).write_text("x")
+        except OSError:
+            pytest.skip("filesystem rejects non-UTF-8 file names")
+
+        with pytest.raises(StoreError, match="not valid UTF-8"):
+            store_skill(skill_dir, "my-skill", "1.0.0", store_home)
+
+        assert not (store_home / "store" / "my-skill").exists()
+
+    def test_non_utf8_file_name_in_existing_entry_raises_store_error(
+        self, skill_builder, store_home
+    ):
+        skill_dir = skill_builder("my-skill")
+        store_path, _ = store_skill(skill_dir, "my-skill", "1.0.0", store_home)
+        try:
+            (store_path / os.fsdecode(b"bad\xff.txt")).write_text("x")
+        except OSError:
+            pytest.skip("filesystem rejects non-UTF-8 file names")
+
+        with pytest.raises(StoreError, match="not valid UTF-8"):
+            store_skill(skill_dir, "my-skill", "1.0.0", store_home)
 
     def test_excludes_napoln_file(self, skill_builder, store_home):
         """The .napoln provenance file is not stored."""

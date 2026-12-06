@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+import yaml
+
 from napoln.core.store import get_stored_skill, store_skill
 from napoln.errors import MultipleSkillsError, ResolverError, SourcePathNotFoundError
 
@@ -106,7 +108,14 @@ def parse_source(source: str) -> ParsedSource:
     """
     # Local path
     if source.startswith(("./", "../", "/")):
-        local_path = Path(source).resolve()
+        try:
+            local_path = Path(source).resolve()
+        except RuntimeError as e:
+            raise ResolverError(
+                f"Could not resolve local path: {source}",
+                cause=str(e),
+                fix="Check the path for a symlink loop.",
+            ) from e
         return ParsedSource(
             source_type=SourceType.LOCAL,
             host="",
@@ -610,57 +619,71 @@ def _find_skill_in_repo(repo_dir: Path, subpath: str) -> Path:
     )
 
 
+def _read_frontmatter(skill_dir: Path) -> dict | None:
+    """Return the parsed SKILL.md frontmatter, or None if it is missing or malformed.
+
+    For malformed input, ``yaml.safe_load`` raises ``ValueError``, ``KeyError``,
+    ``IndexError``, ``AttributeError``, ``TypeError``, ``OverflowError`` or
+    ``RecursionError`` as well as ``yaml.YAMLError``, for example on invalid
+    dates, oversized base-60 floats or tagged scalars such as ``!!bool maybe``.
+    """
+    try:
+        content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    if not content.startswith("---"):
+        return None
+    end = content.find("---", 3)
+    if end == -1:
+        return None
+    try:
+        frontmatter = yaml.safe_load(content[3:end])
+    except (
+        yaml.YAMLError,
+        ValueError,
+        LookupError,
+        AttributeError,
+        TypeError,
+        OverflowError,
+        RecursionError,
+    ):
+        return None
+    return frontmatter if isinstance(frontmatter, dict) else None
+
+
+def _frontmatter_str(value: object, default: str) -> str:
+    """Return str(value), or default if it cannot be converted.
+
+    str() raises ValueError for integers past Python's digit limit, which a
+    hexadecimal YAML scalar can reach, and RecursionError for lists nested
+    deeply through YAML aliases.
+    """
+    try:
+        return str(value)
+    except (ValueError, RecursionError):
+        return default
+
+
 def _extract_version(skill_dir: Path) -> str:
     """Extract version from SKILL.md frontmatter metadata."""
-    skill_md = skill_dir / "SKILL.md"
-    if not skill_md.exists():
+    frontmatter = _read_frontmatter(skill_dir)
+    if frontmatter is None:
         return DEFAULT_VERSION
-
-    try:
-        import yaml
-
-        content = skill_md.read_text(encoding="utf-8")
-        if not content.startswith("---"):
-            return DEFAULT_VERSION
-        end = content.find("---", 3)
-        if end == -1:
-            return DEFAULT_VERSION
-        frontmatter = yaml.safe_load(content[3:end])
-        if isinstance(frontmatter, dict):
-            # Check metadata.version first, then version
-            metadata = frontmatter.get("metadata", {})
-            if isinstance(metadata, dict) and "version" in metadata:
-                return str(metadata["version"])
-            if "version" in frontmatter:
-                return str(frontmatter["version"])
-    except Exception:
-        pass
-
+    # Check metadata.version first, then version
+    metadata = frontmatter.get("metadata", {})
+    if isinstance(metadata, dict) and "version" in metadata:
+        return _frontmatter_str(metadata["version"], DEFAULT_VERSION)
+    if "version" in frontmatter:
+        return _frontmatter_str(frontmatter["version"], DEFAULT_VERSION)
     return DEFAULT_VERSION
 
 
 def extract_description(skill_dir: Path) -> str:
     """Extract description from SKILL.md frontmatter."""
-    skill_md = skill_dir / "SKILL.md"
-    if not skill_md.exists():
+    frontmatter = _read_frontmatter(skill_dir)
+    if frontmatter is None:
         return ""
-
-    try:
-        import yaml
-
-        content = skill_md.read_text(encoding="utf-8")
-        if not content.startswith("---"):
-            return ""
-        end = content.find("---", 3)
-        if end == -1:
-            return ""
-        frontmatter = yaml.safe_load(content[3:end])
-        if isinstance(frontmatter, dict):
-            return str(frontmatter.get("description", ""))
-    except Exception:
-        pass
-
-    return ""
+    return _frontmatter_str(frontmatter.get("description", ""), "")
 
 
 def discover_skills_in_repo(repo_dir: Path) -> list[Path]:

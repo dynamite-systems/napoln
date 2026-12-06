@@ -1,5 +1,7 @@
 """Tests for napoln.core.manifest — manifest TOML read/write."""
 
+import os
+
 import pytest
 
 from napoln.core.manifest import (
@@ -11,6 +13,7 @@ from napoln.core.manifest import (
     remove_skill_from_manifest,
     write_manifest,
 )
+from napoln.errors import ManifestError
 
 
 class TestReadWriteManifest:
@@ -124,6 +127,72 @@ class TestReadWriteManifest:
         assert path.read_bytes() == original_bytes
         leftovers = sorted(p.name for p in tmp_path.iterdir() if p.name != "manifest.toml")
         assert leftovers == [], f"unexpected files: {leftovers}"
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            b"[invalid toml",
+            b'[napoln]\nschema = "\xff"\n',
+            b"x = " + b"1" * 5000 + b"\n",
+            b"napoln = 1\n",
+            b"skills = []\n",
+            b"[skills]\nalpha = 1\n",
+            b"[skills.alpha]\nagents = []\n",
+            b'[skills.alpha.agents]\nclaude-code = "x"\n',
+            b"[skills.alpha]\nsource = []\n",
+            b"[skills.alpha.agents.claude-code]\npath = []\n",
+            b"x = " + b"[" * 5000 + b"]" * 5000 + b"\n",
+        ],
+        ids=[
+            "invalid-toml",
+            "invalid-utf8",
+            "oversized-int",
+            "napoln-not-table",
+            "skills-not-table",
+            "skill-not-table",
+            "agents-not-table",
+            "agent-not-table",
+            "skill-field-wrong-type",
+            "agent-field-wrong-type",
+            "deeply-nested",
+        ],
+    )
+    @pytest.mark.usefixtures("default_int_digit_limit")
+    def test_unreadable_manifest_raises_manifest_error(self, tmp_path, content):
+        """Corrupt manifests surface as ManifestError, not a raw parser exception."""
+        path = tmp_path / "manifest.toml"
+        path.write_bytes(content)
+
+        with pytest.raises(ManifestError, match="Could not read manifest"):
+            read_manifest(path)
+
+    def test_overlapping_writes_do_not_share_a_temp_file(self, tmp_path, monkeypatch):
+        """A second writer that runs mid-write must not consume or clobber the first's temp file."""
+        path = tmp_path / "manifest.toml"
+        first, second = Manifest(), Manifest()
+        for mf, name in ((first, "alpha"), (second, "beta")):
+            mf.skills[name] = SkillEntry(
+                source=f"local/{name}",
+                version="1.0.0",
+                store_hash="abc1234",
+                installed="2026-04-14T10:00:00Z",
+                updated="2026-04-14T10:00:00Z",
+            )
+        real_replace = os.replace
+        interleaved = []
+
+        def replace_with_overlapping_writer(src, dst):
+            if not interleaved:
+                interleaved.append(src)
+                write_manifest(second, path)
+            real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", replace_with_overlapping_writer)
+
+        write_manifest(first, path)
+
+        assert set(read_manifest(path).skills) == {"alpha"}
+        assert [p.name for p in tmp_path.iterdir()] == ["manifest.toml"]
 
 
 class TestAddSkillToManifest:

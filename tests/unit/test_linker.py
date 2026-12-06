@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import importlib.metadata
+import os
 import tomllib
 from pathlib import Path
 
 import pytest
+from reflink.error import ReflinkImpossibleError
 
 from napoln.core.linker import clone_file, place_skill, restore_placement, write_provenance
+from napoln.errors import PlacementError
 
 
 @pytest.fixture
@@ -77,6 +80,43 @@ class TestPlaceSkill:
         assert (target / "references" / "guide.md").read_text() == "# Guide"
         assert (target / "references" / "deep" / "nested.md").read_text() == "# Nested"
 
+    @pytest.mark.parametrize(
+        "error",
+        [
+            Exception("BUG: errno ENOTSUP not implemented"),
+            ReflinkImpossibleError("EXDEV"),
+            NotImplementedError(),
+            OSError("EINVAL"),
+        ],
+        ids=["unmapped-errno", "impossible", "not-implemented", "oserror"],
+    )
+    def test_falls_back_to_copy_when_reflink_fails(self, tmp_path, store_skill, monkeypatch, error):
+        """Any reflink failure, including its bare Exception for unmapped errnos, copies."""
+
+        def failing_reflink(src: str, dst: str) -> None:
+            raise error
+
+        monkeypatch.setattr("reflink.reflink", failing_reflink)
+        target = tmp_path / "target" / "my-skill"
+
+        assert place_skill(store_skill, target) == "copy"
+        assert (target / "SKILL.md").read_text() == "# Hello"
+        assert (target / "scripts" / "run.sh").read_text() == "#!/bin/bash"
+
+    def test_unencodable_path_places_nothing(self, tmp_path, store_skill, monkeypatch):
+        """A path reflink cannot encode fails before any file is copied."""
+
+        def unencodable(src: str, dst: str) -> None:
+            raise UnicodeEncodeError("utf-8", "bad\udcff", 3, 4, "surrogates not allowed")
+
+        monkeypatch.setattr("reflink.reflink", unencodable)
+        target = tmp_path / "target" / "my-skill"
+
+        with pytest.raises(PlacementError, match="not valid UTF-8"):
+            place_skill(store_skill, target)
+
+        assert not any(p.is_file() for p in target.rglob("*"))
+
 
 class TestCloneFile:
     """File-level clone with copy fallback."""
@@ -104,6 +144,17 @@ class TestCloneFile:
         dst = tmp_path / "dst.txt"
         mode = clone_file(src_file, dst)
         assert mode in ("clone", "copy")
+
+    def test_programming_errors_propagate(self, tmp_path, src_file, monkeypatch):
+        """Exception subclasses outside reflink's failure modes are not masked by the fallback."""
+
+        def broken_reflink(src: str, dst: str) -> None:
+            raise TypeError("bad argument")
+
+        monkeypatch.setattr("reflink.reflink", broken_reflink)
+
+        with pytest.raises(TypeError):
+            clone_file(src_file, tmp_path / "dst.txt")
 
 
 class TestRestorePlacement:
@@ -160,3 +211,11 @@ class TestWriteProvenance:
 
         data = tomllib.loads((target / ".napoln").read_text())
         assert data["napoln_version"] == importlib.metadata.version("napoln")
+
+    def test_unencodable_source_raises_placement_error(self, tmp_path: Path) -> None:
+        """A source path with non-UTF-8 bytes is reported as a placement failure."""
+        target = tmp_path / "placement"
+        target.mkdir()
+
+        with pytest.raises(PlacementError, match="provenance"):
+            write_provenance(target, os.fsdecode(b"/skills/bad\xff/my-skill"), "1.0.0", "a", "copy")
