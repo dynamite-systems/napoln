@@ -304,6 +304,11 @@ class TestUnsafeStorePaths:
         assert "longer than" in exc.value.cause
         assert not napoln_home.exists()
 
+    def test_overlong_legacy_name_is_a_miss(self, store_home):
+        (store_home / "store" / "my-skill" / "a").mkdir(parents=True)
+
+        assert get_stored_skill("my-skill", "a/" + "b" * 198, "f" * 64, store_home) is None
+
     def test_long_version_from_older_nested_layout_is_still_found(self, store_home):
         version = "a/" * 61 + "a"
         legacy = store_home / "store" / "my-skill" / f"{version}-abc1234"

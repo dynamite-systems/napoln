@@ -154,8 +154,10 @@ def get_stored_skill(
     if len(store_path.name) <= _MAX_ENTRY_NAME_LENGTH and store_path.exists():
         return store_path
     if "/" in version:
-        legacy = store / skill_name / f"{version}-{content_hash}"
-        if ensure_within(store, legacy, "store path").exists():
+        legacy = ensure_within(
+            store, store / skill_name / f"{version}-{content_hash}", "store path"
+        )
+        if len(legacy.name) <= _MAX_ENTRY_NAME_LENGTH and legacy.exists():
             return legacy
     return None
 
