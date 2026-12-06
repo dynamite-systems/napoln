@@ -138,7 +138,7 @@ class TestInstallSingleSkillFailures:
         )
 
         assert code == 1
-        assert "Failed to place" in capfd.readouterr().err
+        assert "Invalid skill name" in capfd.readouterr().err
         assert not list((tmp_home / ".claude").rglob("SKILL.md"))
         assert not manifest_path.exists()
 
