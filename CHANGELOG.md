@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.13](https://github.com/dynamite-systems/napoln/compare/v0.2.12...v0.2.13) (2026-12-06)
+
+
+### Bug Fixes
+
+* **add:** don't print dry-run apply hints after an install error ([#127](https://github.com/dynamite-systems/napoln/issues/127)) ([aac470e](https://github.com/dynamite-systems/napoln/commit/aac470ee90c6264446a4b6add3e3825fecd7d73f))
+* fall back to default branch when latest tag has no skills ([#137](https://github.com/dynamite-systems/napoln/issues/137)) ([8347db0](https://github.com/dynamite-systems/napoln/commit/8347db0e0b65399605802945bc6c197d92abb789))
+* handle skills that move within their upstream repo ([#129](https://github.com/dynamite-systems/napoln/issues/129)) ([66d98ec](https://github.com/dynamite-systems/napoln/commit/66d98ec0649ed863b2504d4b9379be912d9be0f1))
+* keep branch-pinned skills on their branch during upgrade ([#138](https://github.com/dynamite-systems/napoln/issues/138)) ([7b2406b](https://github.com/dynamite-systems/napoln/commit/7b2406b7d0fd3466a5b723ba1de3095424977264))
+* skip non-Markdown files that already match upstream during merge ([#134](https://github.com/dynamite-systems/napoln/issues/134)) ([8ce4399](https://github.com/dynamite-systems/napoln/commit/8ce4399c4ef71a443ab8f8801a1b259a544d020e))
+* sync runtime version and uv.lock with release metadata ([#128](https://github.com/dynamite-systems/napoln/issues/128)) ([74e0f5f](https://github.com/dynamite-systems/napoln/commit/74e0f5f2fd4258be0cd5af878290156e9dcd9443))
+
+
+### Documentation
+
+* make placement directory the canonical skill identity ([#130](https://github.com/dynamite-systems/napoln/issues/130)) ([645cfca](https://github.com/dynamite-systems/napoln/commit/645cfcad48cdbd02d2e47ee95e7fbe5370fa3985))
+* split README introduction into two paragraphs ([#123](https://github.com/dynamite-systems/napoln/issues/123)) ([945e5fb](https://github.com/dynamite-systems/napoln/commit/945e5fbc7b48a7957a70604919e29681f32b2f75))
+
 ## [0.2.12](https://github.com/raiderrobert/napoln/compare/v0.2.11...v0.2.12) (2026-09-22)
 
 
