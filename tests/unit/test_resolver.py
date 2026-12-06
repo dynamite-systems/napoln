@@ -16,7 +16,7 @@ from napoln.core.resolver import (
     parse_source,
     resolve_local,
 )
-from napoln.errors import ResolverError
+from napoln.errors import ResolverError, UnsafePathError
 
 
 def _local_parsed(path, original=None):
@@ -210,6 +210,81 @@ class TestResolveLocal:
 
         resolved = resolve_local(_local_parsed(skill_dir))
         assert resolved.version == "0.0.0"
+
+
+class TestSkillVersionIsChecked:
+    """A SKILL.md version is a single safe path component or resolution fails."""
+
+    @staticmethod
+    def _skill(tmp_path, frontmatter_version: str):
+        skill_dir = tmp_path / "my-skill"
+        skill_dir.mkdir()
+        (skill_dir / "SKILL.md").write_text(
+            f"---\nname: my-skill\ndescription: x\n{frontmatter_version}\n---\n# Hello"
+        )
+        return skill_dir
+
+    @pytest.mark.parametrize(
+        "frontmatter_version",
+        [
+            "version: ../../escape",
+            "version: /abs/escape",
+            "version: a/b",
+            'version: "a\\\\b"',
+            'version: "1.0\\0"',
+            'version: "1.0\\t"',
+            'version: ""',
+            "version: .hidden",
+            "version: [1, 2]",
+            'metadata:\n  version: "../x"',
+        ],
+        ids=[
+            "parent",
+            "absolute",
+            "separator",
+            "backslash",
+            "nul",
+            "tab",
+            "empty",
+            "leading-dot",
+            "list",
+            "metadata",
+        ],
+    )
+    def test_unsafe_version_raises(self, tmp_path, frontmatter_version):
+        skill_dir = self._skill(tmp_path, frontmatter_version)
+
+        with pytest.raises(UnsafePathError, match="Invalid SKILL.md version"):
+            resolve_local(_local_parsed(skill_dir))
+
+    @pytest.mark.parametrize(
+        "frontmatter_version, expected",
+        [
+            ('version: "1.0.0"', "1.0.0"),
+            ("version: v1.2.3", "v1.2.3"),
+            ('version: "0.0.0+abc1234"', "0.0.0+abc1234"),
+            ("version: 1.5", "1.5"),
+            ("version: 2024-01-01", "2024-01-01"),
+            ('metadata:\n  version: "2.0.0-rc.1"', "2.0.0-rc.1"),
+        ],
+    )
+    def test_normal_versions(self, tmp_path, frontmatter_version, expected):
+        skill_dir = self._skill(tmp_path, frontmatter_version)
+        assert resolve_local(_local_parsed(skill_dir)).version == expected
+
+
+class TestRepoSubpathIsContained:
+    @pytest.mark.parametrize("subpath", ["../outside", "skills/../../outside", "/abs"])
+    def test_subpath_outside_clone_raises(self, tmp_path, subpath):
+        clone = tmp_path / "clone"
+        (clone / "skills" / "a").mkdir(parents=True)
+        (clone / "skills" / "a" / "SKILL.md").write_text("---\nname: a\ndescription: x\n---\n")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "SKILL.md").write_text("---\nname: outside\ndescription: x\n---\n")
+
+        with pytest.raises(UnsafePathError, match="Invalid source path"):
+            resolver._find_skill_in_repo(clone, subpath)
 
 
 class TestShouldFetch:

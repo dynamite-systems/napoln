@@ -4,10 +4,12 @@ import pytest
 
 from napoln.core.agents import (
     AGENTS,
+    check_placement_path,
     deduplicate_placements,
     detect_agents,
     resolve_agents,
 )
+from napoln.errors import UnsafePathError
 
 
 class TestAgentConfig:
@@ -55,6 +57,63 @@ class TestAgentConfig:
         project = tmp_path / "project"
         expected = project / ".claude" / "skills" / "my-skill"
         assert agent.skill_path(tmp_path, "my-skill", "project", project) == expected
+
+    @pytest.mark.parametrize("name", ["../escape", "a/b", "", ".", "..", "x\x00y", "/abs"])
+    def test_skill_path_rejects_unsafe_names(self, tmp_path, name):
+        with pytest.raises(UnsafePathError):
+            AGENTS["claude-code"].skill_path(tmp_path, name)
+
+
+class TestCheckPlacementPath:
+    """Manifest placement paths must be `<agent skills dir for the scope>/<install id>`."""
+
+    @pytest.mark.parametrize("rel", [".claude/skills/my-skill", ".agents/skills/my-skill"])
+    def test_accepts_global_placements(self, tmp_path, rel):
+        path = check_placement_path(str(tmp_path / rel), "my-skill", tmp_path, "global", None)
+        assert path == tmp_path / rel
+
+    def test_expands_user(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        path = check_placement_path("~/.claude/skills/my-skill", "my-skill", tmp_path, "global")
+        assert path == tmp_path / ".claude" / "skills" / "my-skill"
+
+    def test_accepts_project_placements(self, tmp_path):
+        project = tmp_path / "project"
+        rel = ".hermes/skills/my-skill"
+        path = check_placement_path(str(project / rel), "my-skill", tmp_path, "project", project)
+        assert path == project / rel
+
+    @pytest.mark.parametrize(
+        "path, scope",
+        [
+            ("{home}/.claude/skills/other", "global"),
+            ("{home}/.claude/my-skill", "global"),
+            ("{home}/.claude/skills/x/../my-skill", "global"),
+            ("{home}/elsewhere/my-skill", "global"),
+            ("{home}/project/.claude/skills/my-skill", "global"),
+            ("{home}/.claude/skills/my-skill", "project"),
+            ("{home}/.claude/skills/my\x00skill", "global"),
+            ("{home}/.claude/skills/my-skill\n", "global"),
+        ],
+        ids=[
+            "other-name",
+            "not-skills-dir",
+            "traversal",
+            "elsewhere",
+            "project-path-in-global",
+            "global-path-in-project",
+            "nul",
+            "newline",
+        ],
+    )
+    def test_rejects(self, tmp_path, path, scope):
+        project = tmp_path / "project"
+        with pytest.raises(UnsafePathError):
+            check_placement_path(path.format(home=tmp_path), "my-skill", tmp_path, scope, project)
+
+    def test_rejects_unsafe_install_id(self, tmp_path):
+        with pytest.raises(UnsafePathError):
+            check_placement_path(str(tmp_path / ".claude"), "..", tmp_path, "global")
 
 
 class TestDetectAgents:

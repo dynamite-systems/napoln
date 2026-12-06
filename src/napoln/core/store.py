@@ -11,6 +11,7 @@ from pathlib import Path
 
 from napoln.core.hasher import hash_skill
 from napoln.core.home import NAPOLN_DIR
+from napoln.core.safepath import check_hash, check_install_id, check_ref, ensure_within
 from napoln.errors import StoreError
 
 
@@ -19,6 +20,18 @@ def get_store_dir(napoln_home: Path) -> Path:
     store = napoln_home / "store"
     store.mkdir(parents=True, exist_ok=True)
     return store
+
+
+def _entry_path(store: Path, skill_name: str, version: str, content_hash: str) -> Path:
+    """Build {store}/{skill_name}/{version}-{content_hash} from checked parts.
+
+    Raises:
+        UnsafePathError: If a part is unsafe or the result resolves outside the store.
+    """
+    check_install_id(skill_name)
+    check_ref(version, "version")
+    check_hash(content_hash)
+    return ensure_within(store, store / skill_name / f"{version}-{content_hash}", "store path")
 
 
 def _hash_skill(skill_dir: Path, skill_name: str) -> str:
@@ -60,11 +73,12 @@ def store_skill(
 
     Raises:
         StoreError: If an existing entry is corrupt or a file name is not valid UTF-8.
+        UnsafePathError: If the name or version is not safe to use in a path.
     """
     store = get_store_dir(napoln_home)
     content_hash = _hash_skill(skill_dir, skill_name)
+    store_path = _entry_path(store, skill_name, version, content_hash)
     version_dir_name = f"{version}-{content_hash}"
-    store_path = store / skill_name / version_dir_name
 
     if store_path.exists():
         # Already stored — verify integrity
@@ -79,7 +93,7 @@ def store_skill(
 
     # Create parent and copy to a temp dir first (pseudo-atomic)
     store_path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = store_path.parent / f".{version_dir_name}.tmp"
+    temp_path = store_path.parent / f".{store_path.name}.tmp"
     try:
         if temp_path.exists():
             shutil.rmtree(temp_path)
@@ -112,9 +126,12 @@ def get_stored_skill(
 
     Returns:
         Path to the stored skill directory, or None if not found.
+
+    Raises:
+        UnsafePathError: If the name, version, or hash is not safe to use in a path.
     """
     store = get_store_dir(napoln_home)
-    store_path = store / skill_name / f"{version}-{content_hash}"
+    store_path = _entry_path(store, skill_name, version, content_hash)
     if store_path.exists():
         return store_path
     return None
@@ -125,9 +142,12 @@ def list_stored_versions(skill_name: str, napoln_home: Path) -> list[tuple[str, 
 
     Returns:
         List of (version, hash_prefix, path) tuples.
+
+    Raises:
+        UnsafePathError: If the name is not safe to use in a path.
     """
     store = get_store_dir(napoln_home)
-    skill_store = store / skill_name
+    skill_store = ensure_within(store, store / check_install_id(skill_name), "store path")
     if not skill_store.exists():
         return []
 

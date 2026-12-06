@@ -15,7 +15,9 @@ from pathlib import Path
 import tomli_w
 from pydantic import BaseModel, Field, ValidationError
 
+from napoln.core.agents import check_placement_path
 from napoln.core.home import NAPOLN_DIR
+from napoln.core.safepath import check_hash, check_install_id, check_ref
 from napoln.errors import ManifestError
 
 
@@ -277,6 +279,32 @@ def remove_skill_from_manifest(
         del manifest.skills[skill_name]
 
     return manifest
+
+
+def check_entry(
+    install_id: str,
+    entry: SkillEntry,
+    home: Path,
+    scope: str = "global",
+    project_root: Path | None = None,
+) -> dict[str, Path]:
+    """Check a manifest entry's values before any of them are used in a path.
+
+    Returns:
+        The entry's placement paths by agent id, with '~' expanded.
+
+    Raises:
+        UnsafePathError: If the install id, version, store hash, or a placement
+            path is not safe. Placement paths must be inside an agent skills
+            directory for the manifest's scope.
+    """
+    check_install_id(install_id)
+    check_ref(entry.version, "version")
+    check_hash(entry.store_hash)
+    return {
+        agent_id: check_placement_path(placement.path, install_id, home, scope, project_root)
+        for agent_id, placement in entry.agents.items()
+    }
 
 
 def get_manifest_path(

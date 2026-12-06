@@ -10,6 +10,7 @@ import pytest
 from napoln.core.manifest import Manifest, SkillEntry
 from napoln.core.naming import namespace_for, resolve_install_id
 from napoln.core.resolver import ParsedSource, ResolvedSource
+from napoln.core.safepath import check_install_id
 
 
 def _git_resolved(host: str, owner: str, repo: str, path: str = "") -> ResolvedSource:
@@ -71,6 +72,22 @@ def test_namespace_for_local_root_skill_falls_back_to_dir_name():
     resolved = _local_resolved("/shared-name")
     # No parent segment available; deterministic fallback uses the skill dir name.
     assert namespace_for(resolved, "shared-name") == "shared-name:shared-name"
+
+
+@pytest.mark.parametrize(
+    "resolved, expected",
+    [
+        (_local_resolved("/home/u/My Skills/shared-name"), "My-Skills:shared-name"),
+        (_local_resolved("/home/u/.config/shared-name"), "config:shared-name"),
+        (_local_resolved("/home/u/..\x01/shared-name"), "_:shared-name"),
+        (_git_resolved("example.com", "own er", "re\\po"), "own-er.re-po:shared-name"),
+    ],
+    ids=["space", "leading-dot", "only-unsafe", "git-url-owner"],
+)
+def test_namespace_for_replaces_unsafe_characters(resolved, expected):
+    install_id = namespace_for(resolved, "shared-name")
+    assert install_id == expected
+    assert check_install_id(install_id) == install_id
 
 
 def _entry(source: str, name: str = "", version: str = "1.0.0") -> SkillEntry:

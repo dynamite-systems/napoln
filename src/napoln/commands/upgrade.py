@@ -17,7 +17,7 @@ from napoln.core.resolver import (
     resolve_git,
     resolve_local,
 )
-from napoln.errors import ResolverError, SourcePathNotFoundError
+from napoln.errors import ResolverError, SourcePathNotFoundError, StoreError, UnsafePathError
 
 
 def run_upgrade(
@@ -96,6 +96,12 @@ def _upgrade_skill(
     project_root: Path | None,
 ) -> int:
     """Upgrade a single skill. Returns exit code."""
+    try:
+        placement_paths = manifest.check_entry(skill_name, entry, home, scope, project_root)
+    except UnsafePathError as e:
+        output.error(str(e), cause=e.cause, fix=e.fix)
+        return 1
+
     source = entry.source
     # Resolve new version from source
     try:
@@ -133,8 +139,8 @@ def _upgrade_skill(
         else:
             output.info(f"Cannot upgrade '{skill_name}': unsupported source type.")
             return 0
-    except ResolverError as e:
-        output.error(f"Failed to resolve update for '{skill_name}': {e}", fix=e.fix)
+    except (ResolverError, UnsafePathError) as e:
+        output.error(f"Failed to resolve update for '{skill_name}': {e}", cause=e.cause, fix=e.fix)
         return 1
 
     if resolved.notice:
@@ -160,9 +166,13 @@ def _upgrade_skill(
 
     # Store new version
     if not dry_run:
-        new_store_path, new_content_hash = store.store_skill(
-            resolved.skill_dir, skill_name, new_version, napoln_home
-        )
+        try:
+            new_store_path, new_content_hash = store.store_skill(
+                resolved.skill_dir, skill_name, new_version, napoln_home
+            )
+        except (StoreError, UnsafePathError, OSError) as e:
+            output.error(f"Failed to store '{skill_name}' v{new_version}: {e}")
+            return 1
     else:
         new_content_hash = new_hash
         output.would(f"store '{skill_name}' v{new_version}")
@@ -179,7 +189,7 @@ def _upgrade_skill(
             continue
 
         placement = entry.agents[agent_id]
-        placement_path = Path(placement.path).expanduser()
+        placement_path = placement_paths[agent_id]
         placement_conflicted = False
 
         if dry_run:

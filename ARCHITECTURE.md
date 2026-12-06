@@ -196,6 +196,16 @@ A skill has two names, and they diverge on collision:
 
 This is pinned by `tests/integration/test_skill_identity.py`.
 
+### Path Safety
+
+Skill names, versions, git refs, store hashes, and placement paths can come from a skill repository or a committed project manifest, so napoln checks each one before using it in a path (`core/safepath.py`):
+
+- Names, versions, and refs may only contain letters, digits, `.`, `_`, `+` and `-`, and must start with a letter, digit or `_`. An install id may have one `:` after its namespace. Git refs, and versions taken from them, may have `/` between parts; a SKILL.md version may not.
+- Empty values, `.` and `..` segments, absolute paths, backslashes, and NUL or other control characters are rejected.
+- Store paths must resolve inside `~/.napoln/store/`. A placement path read from a manifest must be `<agent skills dir>/<install id>` for that manifest's scope, so a project manifest can only place skills inside the project.
+
+A value that fails a check stops the operation for that skill with an error, before anything is written.
+
 ---
 
 ## Core Workflows
@@ -417,6 +427,7 @@ napoln/
 │       │   ├── manifest.py             # Manifest TOML read/write
 │       │   ├── merger.py               # Three-way merge (git merge-file + fallback)
 │       │   ├── resolver.py             # Source resolution (git, local, registry)
+│       │   ├── safepath.py             # Checks names, versions, and paths before use
 │       │   ├── store.py                # Content-addressed store operations
 │       │   └── validator.py            # SKILL.md validation
 │       └── skills/                 # Bundled bootstrap skills

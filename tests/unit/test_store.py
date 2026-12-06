@@ -11,7 +11,7 @@ from napoln.core.store import (
     store_skill,
     verify_store_entry,
 )
-from napoln.errors import StoreError
+from napoln.errors import StoreError, UnsafePathError
 
 
 @pytest.fixture
@@ -178,3 +178,86 @@ class TestVerifyStoreEntry:
 
         (store_path / "SKILL.md").write_text("CORRUPTED")
         assert verify_store_entry(store_path) is False
+
+
+class TestUnsafeStorePaths:
+    """Names, versions, and hashes are checked before they become store paths."""
+
+    @pytest.mark.parametrize(
+        "name, version",
+        [
+            ("my-skill", "../../escape"),
+            ("my-skill", "{tmp}/escape"),
+            ("my-skill", "1.0\x00x"),
+            ("my-skill", ""),
+            ("my-skill", "a/../../escape"),
+            ("../escape", "1.0.0"),
+            ("a/b", "1.0.0"),
+            ("", "1.0.0"),
+        ],
+        ids=[
+            "version-parent",
+            "version-absolute",
+            "version-nul",
+            "version-empty",
+            "version-inner-parent",
+            "name-parent",
+            "name-separator",
+            "name-empty",
+        ],
+    )
+    def test_store_skill_rejects(self, skill_builder, store_home, tmp_path, name, version):
+        skill_dir = skill_builder("my-skill")
+        before = sorted(tmp_path.rglob("*"))
+
+        with pytest.raises(UnsafePathError):
+            store_skill(skill_dir, name, version.format(tmp=tmp_path), store_home)
+
+        assert sorted(tmp_path.rglob("*")) == before
+
+    @pytest.mark.parametrize(
+        "name, version, content_hash",
+        [
+            ("../escape", "1.0.0", "abc1234"),
+            ("my-skill", "../../escape", "abc1234"),
+            ("my-skill", "1.0.0", "../../escape"),
+            ("my-skill", "1.0.0", ""),
+        ],
+        ids=["name", "version", "hash", "empty-hash"],
+    )
+    def test_get_stored_skill_rejects(self, store_home, name, version, content_hash):
+        with pytest.raises(UnsafePathError):
+            get_stored_skill(name, version, content_hash, store_home)
+
+    def test_list_stored_versions_rejects_unsafe_name(self, store_home):
+        with pytest.raises(UnsafePathError):
+            list_stored_versions("../store", store_home)
+
+    def test_symlinked_skill_dir_out_of_store_is_rejected(
+        self, skill_builder, store_home, tmp_path
+    ):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (store_home / "store" / "my-skill").symlink_to(outside, target_is_directory=True)
+
+        with pytest.raises(UnsafePathError):
+            store_skill(skill_builder("my-skill"), "my-skill", "1.0.0", store_home)
+
+        assert list(outside.iterdir()) == []
+
+    def test_branch_version_with_slash_stays_in_store(self, skill_builder, store_home):
+        skill_dir = skill_builder("my-skill")
+
+        store_path, content_hash = store_skill(skill_dir, "my-skill", "feature/x", store_home)
+
+        skill_store = store_home / "store" / "my-skill"
+        assert store_path == skill_store / "feature" / f"x-{content_hash}"
+        assert (store_path / "SKILL.md").is_file()
+        assert [p.name for p in skill_store.rglob(".*")] == []
+        assert get_stored_skill("my-skill", "feature/x", content_hash, store_home) == store_path
+
+    def test_namespaced_install_id_is_accepted(self, skill_builder, store_home):
+        store_path, _ = store_skill(
+            skill_builder("my-skill"), "owner.repo:my-skill", "1.0.0", store_home
+        )
+        assert store_path.parent.name == "owner.repo:my-skill"

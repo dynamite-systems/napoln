@@ -20,12 +20,14 @@ from napoln.core.resolver import (
     resolve_git,
     resolve_local,
 )
+from napoln.core.safepath import check_install_id, check_ref
 from napoln.errors import (
     ManifestError,
     MultipleSkillsError,
     PlacementError,
     ResolverError,
     StoreError,
+    UnsafePathError,
 )
 from napoln.prompts import SkillChoice, pick_skills
 
@@ -86,7 +88,7 @@ def run_add(
         )
         if resolved_result is None:
             return 1
-    except ResolverError as e:
+    except (ResolverError, UnsafePathError) as e:
         output.error(str(e), cause=e.cause, fix=e.fix)
         return 1
 
@@ -295,11 +297,18 @@ def _install_single_skill(
             f"skill from {resolution.collision_with}."
         )
 
-    if dry_run:
-        output.would(f"store skill '{install_id}' v{version}")
+    try:
+        check_install_id(install_id)
+        check_ref(version, "version")
         placements_map = agents_mod.deduplicate_placements(
             agent_configs, install_id, home, scope, project_root
         )
+    except UnsafePathError as e:
+        output.error(str(e), cause=e.cause, fix=e.fix)
+        return 1
+
+    if dry_run:
+        output.would(f"store skill '{install_id}' v{version}")
         for target_path, path_agents in placements_map.items():
             agent_names = ", ".join(a.display_name for a in path_agents)
             output.would(f"place '{install_id}' in {target_path} ({agent_names})")
@@ -310,14 +319,11 @@ def _install_single_skill(
         store_path, content_hash = store.store_skill(
             resolved.skill_dir, install_id, version, napoln_home
         )
-    except (StoreError, OSError) as e:
+    except (StoreError, UnsafePathError, OSError) as e:
         output.error(f"Failed to store skill '{install_id}': {e}")
         return 1
 
     # Place
-    placements_map = agents_mod.deduplicate_placements(
-        agent_configs, install_id, home, scope, project_root
-    )
     agent_placements: dict[str, manifest.AgentPlacement] = {}
 
     for target_path, path_agents in placements_map.items():
@@ -408,7 +414,11 @@ def _pick_from_multi_skill_repo(
 
     results = []
     for choice in selected:
-        version = resolve_version(choice.path, ref, err.repo_dir)
+        try:
+            version = resolve_version(choice.path, ref, err.repo_dir)
+        except UnsafePathError as e:
+            output.error(str(e), cause=e.cause, fix=e.fix)
+            return None
         rel = choice.path.relative_to(err.repo_dir)
         sid = f"{source_id}/{rel}" if str(rel) != "." else source_id
         results.append(

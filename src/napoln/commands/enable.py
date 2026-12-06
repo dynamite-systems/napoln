@@ -9,7 +9,7 @@ from napoln import output
 from napoln.core import agents as agents_mod
 from napoln.core import linker, manifest, resolver
 from napoln.core.home import get_napoln_home
-from napoln.errors import NapolnError, PlacementError
+from napoln.errors import NapolnError, PlacementError, UnsafePathError
 from napoln.prompts import SkillChoice, pick_agents, pick_skills
 
 
@@ -69,11 +69,9 @@ def _place_skill_for_agent(
         output.error(f"Failed to retrieve '{skill_name}' from store: {e}")
         return None
 
-    # Get target path
-    target_path = agent_config.skill_path(home, skill_name, scope, project_root)
-
     # Place
     try:
+        target_path = agent_config.skill_path(home, skill_name, scope, project_root)
         link_mode = linker.place_skill(store_path, target_path)
         linker.write_provenance(
             target_path,
@@ -83,7 +81,7 @@ def _place_skill_for_agent(
             link_mode,
         )
         return link_mode
-    except (PlacementError, OSError) as e:
+    except (PlacementError, UnsafePathError, OSError) as e:
         output.error(f"Failed to place '{skill_name}': {e}")
         return None
 

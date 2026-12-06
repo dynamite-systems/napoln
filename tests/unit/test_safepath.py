@@ -1,0 +1,193 @@
+"""Tests for napoln.core.safepath — checks on untrusted values used in paths."""
+
+from __future__ import annotations
+
+import pytest
+
+from napoln.core.safepath import (
+    check_child_path,
+    check_component,
+    check_hash,
+    check_install_id,
+    check_ref,
+    ensure_within,
+)
+from napoln.errors import UnsafePathError
+
+BAD_COMMON = {
+    "empty": ("", "empty"),
+    "dot": (".", "'.' or '..'"),
+    "dotdot": ("..", "'.' or '..'"),
+    "parent-traversal": ("../../escape", "'.' or '..'"),
+    "absolute": ("/tmp/escape", "absolute"),
+    "backslash": ("a\\b", "path separator"),
+    "windows-absolute": ("\\tmp\\escape", "absolute"),
+    "nul": ("1.0\x00x", "control character"),
+    "newline": ("1.0\nx", "control character"),
+    "escape-char": ("1.0\x1b[31m", "control character"),
+    "delete-char": ("1.0\x7f", "control character"),
+    "leading-dot": (".hidden", "must start with"),
+    "leading-dash": ("-rf", "must start with"),
+    "space": ("a b", "not allowed"),
+    "non-ascii": ("café", "not allowed"),
+    "too-long": ("a" * 256, "longer than"),
+}
+
+
+class TestCheckComponent:
+    @pytest.mark.parametrize(
+        "value",
+        ["1.0.0", "v1.2.3", "0.0.0+abc1234", "1.0.0-rc.1", "2024-01-01", "my-skill", "My_Skill"],
+    )
+    def test_accepts_safe_values(self, value):
+        assert check_component(value, "version") == value
+
+    @pytest.mark.parametrize("value, reason", BAD_COMMON.values(), ids=BAD_COMMON.keys())
+    def test_rejects_unsafe_values(self, value, reason):
+        with pytest.raises(UnsafePathError) as exc:
+            check_component(value, "version")
+        assert reason in exc.value.cause
+        assert "version" in str(exc.value)
+
+    @pytest.mark.parametrize("value", ["a/b", "feature/x"])
+    def test_rejects_slash(self, value):
+        with pytest.raises(UnsafePathError) as exc:
+            check_component(value, "version")
+        assert "path separator" in exc.value.cause
+
+    def test_error_message_escapes_control_characters(self):
+        with pytest.raises(UnsafePathError) as exc:
+            check_component("x\x1b[2Jy", "version")
+        assert "\x1b" not in str(exc.value)
+        assert "\\x1b" in str(exc.value)
+
+
+class TestCheckRef:
+    @pytest.mark.parametrize(
+        "value", ["main", "v1.2.3", "0.0.0+abc1234", "feature/x", "release/1.0/rc_1", "abc1234"]
+    )
+    def test_accepts_branch_tag_and_commit_names(self, value):
+        assert check_ref(value) == value
+
+    @pytest.mark.parametrize("value, reason", BAD_COMMON.values(), ids=BAD_COMMON.keys())
+    def test_rejects_unsafe_values(self, value, reason):
+        with pytest.raises(UnsafePathError) as exc:
+            check_ref(value)
+        assert reason in exc.value.cause
+
+    @pytest.mark.parametrize(
+        "value, reason",
+        [
+            ("a//b", "empty path segment"),
+            ("a/", "empty path segment"),
+            ("a/../b", "'.' or '..'"),
+            ("a/./b", "'.' or '..'"),
+            ("a/.b", "must start with"),
+            ("a/-b", "must start with"),
+            ("main~1", "not allowed"),
+            ("HEAD^", "not allowed"),
+        ],
+    )
+    def test_rejects_bad_segments(self, value, reason):
+        with pytest.raises(UnsafePathError) as exc:
+            check_ref(value)
+        assert reason in exc.value.cause
+
+
+class TestCheckInstallId:
+    @pytest.mark.parametrize("value", ["my-skill", "owner.repo:my-skill", "repo-b:shared-name"])
+    def test_accepts_names_and_namespaced_ids(self, value):
+        assert check_install_id(value) == value
+
+    @pytest.mark.parametrize("value, reason", BAD_COMMON.values(), ids=BAD_COMMON.keys())
+    def test_rejects_unsafe_values(self, value, reason):
+        with pytest.raises(UnsafePathError) as exc:
+            check_install_id(value)
+        assert reason in exc.value.cause
+
+    @pytest.mark.parametrize("value", [":name", "ns:", "a:b:c", "ns:../x", "ns/x:y", ".ns:x"])
+    def test_rejects_malformed_namespaces(self, value):
+        with pytest.raises(UnsafePathError):
+            check_install_id(value)
+
+
+class TestCheckHash:
+    @pytest.mark.parametrize("value", ["abc1234", "0" * 64])
+    def test_accepts_hex(self, value):
+        assert check_hash(value) == value
+
+    @pytest.mark.parametrize("value", ["", "abc", "ABC1234", "../../x", "abc1234\x00", "0" * 65])
+    def test_rejects_non_hex(self, value):
+        with pytest.raises(UnsafePathError):
+            check_hash(value)
+
+
+class TestEnsureWithin:
+    def test_accepts_path_inside_root(self, tmp_path):
+        path = tmp_path / "store" / "skill" / "1.0.0-abc1234"
+        assert ensure_within(tmp_path / "store", path, "store path") == path
+
+    def test_rejects_traversal(self, tmp_path):
+        with pytest.raises(UnsafePathError):
+            ensure_within(tmp_path / "store", tmp_path / "store" / ".." / "escape", "store path")
+
+    def test_rejects_root_itself_unless_allowed(self, tmp_path):
+        with pytest.raises(UnsafePathError):
+            ensure_within(tmp_path, tmp_path, "store path")
+        assert ensure_within(tmp_path, tmp_path, "path", allow_root=True) == tmp_path
+
+    def test_rejects_symlink_out_of_root(self, tmp_path):
+        root = tmp_path / "store"
+        root.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (root / "skill").symlink_to(outside, target_is_directory=True)
+
+        with pytest.raises(UnsafePathError) as exc:
+            ensure_within(root, root / "skill" / "1.0.0-abc1234", "store path")
+        assert "outside" in exc.value.cause
+
+    def test_rejects_nul(self, tmp_path):
+        with pytest.raises(UnsafePathError):
+            ensure_within(tmp_path, tmp_path / "a\x00b", "store path")
+
+
+class TestCheckChildPath:
+    def test_accepts_direct_child_of_a_root(self, tmp_path):
+        roots = [tmp_path / ".claude" / "skills", tmp_path / ".agents" / "skills"]
+        path = tmp_path / ".agents" / "skills" / "my-skill"
+        assert check_child_path(path, roots, "my-skill", "placement path") == path
+
+    def test_accepts_symlinked_root(self, tmp_path):
+        real = tmp_path / "dotfiles" / "skills"
+        real.mkdir(parents=True)
+        (tmp_path / ".claude").mkdir()
+        (tmp_path / ".claude" / "skills").symlink_to(real, target_is_directory=True)
+        root = tmp_path / ".claude" / "skills"
+        assert check_child_path(root / "my-skill", [root], "my-skill", "placement path")
+
+    @pytest.mark.parametrize(
+        "rel",
+        ["outside/my-skill", ".claude/skills/nested/my-skill", ".claude/my-skill"],
+    )
+    def test_rejects_paths_outside_roots(self, tmp_path, rel):
+        roots = [tmp_path / ".claude" / "skills"]
+        with pytest.raises(UnsafePathError):
+            check_child_path(tmp_path / rel, roots, "my-skill", "placement path")
+
+    def test_rejects_traversal_back_into_root(self, tmp_path):
+        roots = [tmp_path / ".claude" / "skills"]
+        path = tmp_path / ".claude" / "skills" / "x" / ".." / "my-skill"
+        with pytest.raises(UnsafePathError):
+            check_child_path(path, roots, "my-skill", "placement path")
+
+    def test_rejects_name_mismatch(self, tmp_path):
+        roots = [tmp_path / ".claude" / "skills"]
+        with pytest.raises(UnsafePathError) as exc:
+            check_child_path(roots[0] / "other", roots, "my-skill", "placement path")
+        assert "my-skill" in exc.value.cause
+
+    def test_rejects_nul_in_parent(self, tmp_path):
+        roots = [tmp_path / ".claude" / "skills"]
+        with pytest.raises(UnsafePathError):
+            check_child_path(tmp_path / "a\x00b" / "my-skill", roots, "my-skill", "placement path")

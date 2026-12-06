@@ -7,13 +7,14 @@ from pathlib import Path
 from napoln import output
 from napoln.core import linker, manifest, resolver
 from napoln.core.home import NAPOLN_DIR, get_napoln_home
-from napoln.errors import NapolnError, PlacementError
+from napoln.errors import NapolnError, PlacementError, UnsafePathError
 
 
 def _sync_manifest(
     mf: manifest.Manifest,
-    label: str,
+    scope: str,
     dry_run: bool,
+    project_root: Path | None = None,
 ) -> tuple[int, int]:
     """Sync placements for a single manifest.
 
@@ -23,8 +24,16 @@ def _sync_manifest(
     synced = 0
     errors = 0
     napoln_home = get_napoln_home()
+    home = Path.home()
 
     for skill_name, entry in sorted(mf.skills.items()):
+        try:
+            placement_paths = manifest.check_entry(skill_name, entry, home, scope, project_root)
+        except UnsafePathError as e:
+            output.error(str(e), cause=e.cause, fix=e.fix)
+            errors += 1
+            continue
+
         try:
             store_path = resolver.ensure_stored(
                 skill_name, entry.version, entry.store_hash, entry.source, napoln_home
@@ -36,9 +45,7 @@ def _sync_manifest(
             errors += 1
             continue
 
-        for _agent_id, placement in entry.agents.items():
-            placement_path = Path(placement.path).expanduser()
-
+        for placement_path in placement_paths.values():
             if dry_run:
                 if not placement_path.exists():
                     output.would(f"place '{skill_name}' at {placement_path}")
@@ -102,7 +109,7 @@ def run_install(
         if project_path.exists():
             project_mf = manifest.read_manifest(project_path)
             if project_mf.skills:
-                synced, errors = _sync_manifest(project_mf, "project", dry_run)
+                synced, errors = _sync_manifest(project_mf, "project", dry_run, Path.cwd())
                 total_synced += synced
                 total_errors += errors
                 total_skills += len(project_mf.skills)

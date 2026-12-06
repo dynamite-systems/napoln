@@ -1,0 +1,353 @@
+"""Values from skill repos and project manifests never place files outside their roots.
+
+Each bad input must fail with a clear error (exit 1, no traceback) and leave
+nothing behind outside the store or the agent skill directories.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tomllib
+from pathlib import Path
+
+import pytest
+import tomli_w
+from typer.testing import CliRunner
+
+from napoln.cli import app
+from napoln.core.resolver import _fetch_sentinel
+
+ESCAPE = "escape-marker"
+
+
+def _write_skill(skill_dir: Path, version_line: str = 'version: "1.0.0"') -> Path:
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    (skill_dir / "SKILL.md").write_text(
+        f"---\nname: {skill_dir.name}\ndescription: A test skill.\n{version_line}\n---\n# Body\n"
+    )
+    return skill_dir
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            *args,
+        ],
+        cwd=str(cwd),
+        capture_output=True,
+        check=True,
+    )
+
+
+def _assert_clean_failure(result, message: str) -> None:
+    assert result.exit_code == 1, result.output
+    assert result.exception is None or isinstance(result.exception, SystemExit), repr(
+        result.exception
+    )
+    assert "Traceback" not in result.output
+    assert message in result.output
+
+
+def _escaped(root: Path) -> list[Path]:
+    """Files or directories named after the marker, outside the test's own sources."""
+    sources = {"src", "origin", "cache"}
+    return [p for p in root.rglob(f"*{ESCAPE}*") if not sources & set(p.relative_to(root).parts)]
+
+
+@pytest.fixture
+def cli(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    monkeypatch.setattr("napoln.core.agents._check_on_path", lambda cmd: False)
+    env = {
+        "HOME": str(home),
+        "NAPOLN_HOME": str(home / ".napoln"),
+        "NAPOLN_TELEMETRY": "off",
+    }
+    runner = CliRunner()
+
+    def run(*args: str):
+        return runner.invoke(app, list(args), env=env)
+
+    run.home = home
+    run.napoln_home = home / ".napoln"
+    return run
+
+
+class TestAddRejectsUnsafeSkillVersion:
+    @pytest.mark.parametrize(
+        "version_line, reason",
+        [
+            (f"version: ../../{ESCAPE}", "'..'"),
+            (f"version: {{tmp}}/abs/{ESCAPE}", "absolute path"),
+            (f"version: sub/{ESCAPE}", "path separator"),
+            (f'version: "..\\\\{ESCAPE}"', "'..'"),
+            (f'version: "1.0\\0{ESCAPE}"', "control character"),
+            (f'version: "1.0\\n{ESCAPE}"', "control character"),
+            ('version: ""', "empty"),
+            ("version: ..", "'..'"),
+            (f'metadata:\n  version: "../../{ESCAPE}"', "'..'"),
+        ],
+        ids=[
+            "parent",
+            "absolute",
+            "separator",
+            "backslash",
+            "nul",
+            "newline",
+            "empty",
+            "dotdot",
+            "metadata-version",
+        ],
+    )
+    def test_rejected_without_writing_outside_store(self, cli, tmp_path, version_line, reason):
+        skill = _write_skill(tmp_path / "src" / "evil", version_line.format(tmp=tmp_path))
+
+        result = cli("add", str(skill), "--agents", "claude-code")
+
+        _assert_clean_failure(result, "Invalid SKILL.md version")
+        assert reason in result.output
+        assert _escaped(tmp_path) == []
+        assert not (tmp_path / "abs").exists()
+        assert not (cli.napoln_home / "store" / "evil").exists()
+        assert not (cli.home / ".claude" / "skills" / "evil").exists()
+
+    @pytest.mark.parametrize("version", ["1.0.0", "v1.2.3", "0.0.0+abc1234", "1.0.0-rc.1"])
+    def test_normal_versions_still_install(self, cli, tmp_path, version):
+        skill = _write_skill(tmp_path / "src" / "good", f'version: "{version}"')
+
+        result = cli("add", str(skill), "--agents", "claude-code")
+
+        assert result.exit_code == 0, result.output
+        entries = list((cli.napoln_home / "store" / "good").iterdir())
+        assert [e.name.rsplit("-", 1)[0] for e in entries] == [version]
+        assert (cli.home / ".claude" / "skills" / "good" / "SKILL.md").is_file()
+
+
+class TestAddRejectsUnsafeNames:
+    @pytest.mark.parametrize("name", ["--name=../../x", "--name=a/b", "--name=.hidden"])
+    def test_name_override(self, cli, tmp_path, name):
+        skill = _write_skill(tmp_path / "src" / "good")
+
+        result = cli("add", str(skill), "--agents", "claude-code", name)
+
+        _assert_clean_failure(result, "Invalid skill name")
+        assert not (cli.home / ".claude" / "x").exists()
+        assert not (cli.napoln_home / "x").exists()
+
+    def test_dry_run_also_rejects(self, cli, tmp_path):
+        skill = _write_skill(tmp_path / "src" / "good")
+
+        result = cli("add", str(skill), "--agents", "claude-code", "--name=../x", "--dry-run")
+
+        _assert_clean_failure(result, "Invalid skill name")
+        assert "Would store" not in result.output
+        assert "Would place" not in result.output
+
+    def test_skill_directory_name(self, cli, tmp_path):
+        skill = _write_skill(tmp_path / "src" / f"bad {ESCAPE}")
+
+        result = cli("add", str(skill), "--agents", "claude-code")
+
+        _assert_clean_failure(result, "Invalid skill name")
+        assert _escaped(tmp_path) == []
+
+
+@pytest.fixture
+def cached_repo(cli, tmp_path):
+    """A clone of github.com/owner/repo already in napoln's cache, so no network is used."""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "--quiet", "-b", "main")
+    _write_skill(origin / "skills" / "alpha")
+    _write_skill(origin / "skills" / f"bad {ESCAPE}")
+    _write_skill(origin / "skills" / f".{ESCAPE}")
+    _git(origin, "add", ".")
+    _git(origin, "commit", "--quiet", "-m", "skills")
+    _git(origin, "checkout", "--quiet", "-b", "feature/x")
+    _write_skill(origin / "skills" / "alpha", "")
+    _git(origin, "commit", "--quiet", "-am", "unversioned alpha")
+    _git(origin, "checkout", "--quiet", "main")
+
+    cache = cli.napoln_home / "cache"
+    cache.mkdir(parents=True)
+    _git(tmp_path, "clone", "--quiet", str(origin), str(cache / "owner-repo"))
+    _fetch_sentinel(cache, "owner", "repo").touch()
+    outside = _write_skill(cli.napoln_home / "outside")
+    return origin, outside
+
+
+class TestAddFromGit:
+    def test_branch_with_slash_still_installs(self, cli, cached_repo):
+        result = cli("add", "owner/repo@feature/x", "-s", "alpha", "--agents", "claude-code")
+
+        assert result.exit_code == 0, result.output
+        mf = tomllib.loads((cli.napoln_home / "manifest.toml").read_text())
+        entry = mf["skills"]["alpha"]
+        assert entry["version"] == "feature/x"
+        store = cli.napoln_home / "store" / "alpha"
+        assert (store / "feature" / f"x-{entry['store_hash']}" / "SKILL.md").is_file()
+        assert [p.name for p in store.rglob(".*")] == []
+
+    def test_unsafe_skill_directories_are_skipped(self, cli, cached_repo, tmp_path):
+        result = cli("add", "owner/repo", "--all", "--agents", "claude-code")
+
+        assert result.exit_code == 1, result.output
+        assert "Traceback" not in result.output
+        assert "Invalid skill name" in result.output
+        assert (cli.home / ".claude" / "skills" / "alpha" / "SKILL.md").is_file()
+        assert _escaped(cli.home) == []
+
+    @pytest.mark.parametrize("ref", ["../../x", "-x", "a\\b", "main~1"])
+    def test_unsafe_ref_is_rejected(self, cli, cached_repo, ref):
+        result = cli("add", f"owner/repo@{ref}", "-s", "alpha", "--agents", "claude-code")
+
+        _assert_clean_failure(result, "Invalid git ref")
+
+    def test_unsafe_subpath_is_rejected(self, cli, cached_repo):
+        result = cli("add", "owner/repo/../../outside", "--agents", "claude-code")
+
+        _assert_clean_failure(result, "Invalid source path")
+        assert not (cli.napoln_home / "store" / "outside").exists()
+        assert not (cli.home / ".claude" / "skills" / "outside").exists()
+
+
+@pytest.fixture
+def project(cli, tmp_path, monkeypatch):
+    """A project with one skill installed, plus helpers to tamper with its manifest."""
+    proj = tmp_path / "project"
+    proj.mkdir()
+    monkeypatch.chdir(proj)
+    skill = _write_skill(tmp_path / "src" / "good")
+    result = cli("add", str(skill), "-p", "--agents", "claude-code")
+    assert result.exit_code == 0, result.output
+    manifest_path = proj / ".napoln" / "manifest.toml"
+    placement = proj / ".claude" / "skills" / "good"
+    victim = tmp_path / "victim" / "good"
+    victim.mkdir(parents=True)
+    (victim / "keep.txt").write_text("keep")
+
+    class Project:
+        root = proj
+        path = manifest_path
+
+        @staticmethod
+        def edit(**changes):
+            data = tomllib.loads(manifest_path.read_text())
+            entry = data["skills"]["good"]
+            if "key" in changes:
+                data["skills"] = {changes.pop("key"): entry}
+            if "path" in changes:
+                entry["agents"]["claude-code"]["path"] = changes.pop("path")
+            entry.update(changes)
+            manifest_path.write_text(tomli_w.dumps(data))
+
+    Project.placement = placement
+    Project.victim = victim
+    return Project
+
+
+PROJECT_TAMPERING = {
+    "key-traversal": ({"key": f"../../{ESCAPE}"}, "Invalid skill name"),
+    "key-separator": ({"key": f"a/{ESCAPE}"}, "Invalid skill name"),
+    "version-traversal": ({"version": f"../../{ESCAPE}"}, "Invalid version"),
+    "version-nul": ({"version": f"1.0\x00{ESCAPE}"}, "Invalid version"),
+    "hash-traversal": ({"store_hash": f"../../{ESCAPE}"}, "Invalid store hash"),
+    "placement-outside": ({"path": "{tmp}/victim/good"}, "Invalid placement path"),
+    "placement-global": ({"path": "{home}/.claude/skills/good"}, "Invalid placement path"),
+    "placement-traversal": (
+        {"path": "{proj}/.claude/skills/../../../victim/good"},
+        "Invalid placement path",
+    ),
+    "placement-nul": ({"path": "{proj}/.claude/skills/go\x00od"}, "Invalid placement path"),
+    "placement-other-name": ({"path": "{proj}/.claude/skills/other"}, "Invalid placement path"),
+}
+
+
+def _fill(changes: dict, tmp_path: Path, home: Path, proj: Path) -> dict:
+    return {
+        k: v.format(tmp=tmp_path, home=home, proj=proj) if k == "path" else v
+        for k, v in changes.items()
+    }
+
+
+class TestProjectManifestValues:
+    @pytest.mark.parametrize(
+        "changes, message", PROJECT_TAMPERING.values(), ids=PROJECT_TAMPERING.keys()
+    )
+    def test_install_rejects(self, cli, project, tmp_path, changes, message):
+        shutil.rmtree(project.placement)
+        project.edit(**_fill(changes, tmp_path, cli.home, project.root))
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, message)
+        assert _escaped(tmp_path) == []
+        assert [p.name for p in project.victim.iterdir()] == ["keep.txt"]
+        assert not (cli.home / ".claude" / "skills" / "good").exists()
+
+    def test_install_still_restores_valid_entry(self, cli, project):
+        shutil.rmtree(project.placement)
+
+        result = cli("install", "-p")
+
+        assert result.exit_code == 0, result.output
+        assert (project.placement / "SKILL.md").is_file()
+
+    @pytest.mark.parametrize(
+        "path",
+        ["{tmp}/victim/good", "{home}/.claude/skills/good", "{proj}/.claude/skills/go\x00od"],
+        ids=["outside", "global", "nul"],
+    )
+    def test_remove_does_not_delete_outside_placements(self, cli, project, tmp_path, path):
+        (cli.home / ".claude" / "skills" / "good").mkdir(parents=True)
+        project.edit(path=path.format(tmp=tmp_path, home=cli.home, proj=project.root))
+
+        result = cli("remove", "good", "-p")
+
+        _assert_clean_failure(result, "Invalid placement path")
+        assert (project.victim / "keep.txt").is_file()
+        assert (cli.home / ".claude" / "skills" / "good").is_dir()
+        assert "good" in tomllib.loads(project.path.read_text())["skills"]
+
+    def test_upgrade_does_not_replace_outside_placements(self, cli, project, tmp_path):
+        project.edit(path=f"{tmp_path}/victim/good")
+
+        result = cli("upgrade", "good", "-p", "--force")
+
+        _assert_clean_failure(result, "Invalid placement path")
+        assert [p.name for p in project.victim.iterdir()] == ["keep.txt"]
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"version": "../../x"},
+            {"store_hash": "../../x"},
+            {"path": "{proj}/.claude/skills/go\x00od"},
+        ],
+        ids=["version", "hash", "placement-nul"],
+    )
+    def test_doctor_reports_instead_of_crashing(self, cli, project, tmp_path, changes):
+        project.edit(**_fill(changes, tmp_path, cli.home, project.root))
+
+        result = cli("config", "doctor", "-p")
+
+        _assert_clean_failure(result, "Invalid")
+
+    def test_bundled_source_with_unsafe_name(self, cli, project, tmp_path):
+        shutil.rmtree(project.placement)
+        project.edit(key="../../napoln-manage", source="bundled")
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "Invalid skill name")

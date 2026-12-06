@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from napoln.core.manifest import Manifest, SkillEntry
 from napoln.core.resolver import ResolvedSource, SourceType, parse_source
 from napoln.errors import ResolverError
+
+_UNSAFE_NAMESPACE_CHARS = re.compile(r"[^A-Za-z0-9._+-]")
 
 
 @dataclass(frozen=True)
@@ -99,18 +102,22 @@ def namespace_for(resolved: ResolvedSource, skill_name: str) -> str:
     Format:
         git    -> "<owner>.<repo>:<skill_name>"
         local  -> "<parent-dir-name>:<skill_name>"
+
+    Characters that are not safe in a path component are replaced with '-',
+    and leading '.', '+' and '-' are dropped, so the namespace is always safe.
     """
     if resolved.source_type == SourceType.GIT and resolved.parsed is not None:
-        return f"{resolved.parsed.owner}.{resolved.parsed.repo}:{skill_name}"
-
-    if resolved.source_type == SourceType.LOCAL:
-        parent = Path(resolved.source_id).parent.name
-        if parent:
-            return f"{parent}:{skill_name}"
+        namespace = f"{resolved.parsed.owner}.{resolved.parsed.repo}"
+    elif resolved.source_type == SourceType.LOCAL:
         # No parent segment available — use the skill dir name itself as a
         # last-resort namespace. Better than producing "<empty>:<name>".
-        return f"{Path(resolved.source_id).name}:{skill_name}"
+        namespace = Path(resolved.source_id).parent.name or Path(resolved.source_id).name
+    else:
+        # Defensive fallback for any future source_type. Should be unreachable today.
+        namespace = resolved.source_id.replace("/", ".").replace(":", "")
+    return f"{_safe_namespace(namespace)}:{skill_name}"
 
-    # Defensive fallback for any future source_type. Should be unreachable today.
-    safe = resolved.source_id.replace("/", ".").replace(":", "")
-    return f"{safe}:{skill_name}"
+
+def _safe_namespace(namespace: str) -> str:
+    """Replace characters that are unsafe in a path component, keeping the result non-empty."""
+    return _UNSAFE_NAMESPACE_CHARS.sub("-", namespace).lstrip(".+-") or "_"

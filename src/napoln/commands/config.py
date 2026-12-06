@@ -12,6 +12,7 @@ from napoln import output
 from napoln.core import agents as agents_mod
 from napoln.core import manifest, store
 from napoln.core.home import NAPOLN_DIR, get_napoln_home
+from napoln.errors import UnsafePathError
 
 
 # ─── config (bare) ───────────────────────────────────────────────────────────
@@ -159,8 +160,17 @@ def run_config_doctor(
 
     # Check 2: Manifest consistency
     mf = manifest.read_manifest(manifest_path)
+    placements: dict[str, dict[str, Path]] = {}
+    for name, entry in mf.skills.items():
+        try:
+            placements[name] = manifest.check_entry(name, entry, Path.home(), scope, project_root)
+        except UnsafePathError as e:
+            output.error(str(e), cause=e.cause, fix=e.fix)
+            issues.append({"check": "unsafe_entry", "skill": name, "message": str(e)})
     missing_store = 0
     for name, entry in mf.skills.items():
+        if name not in placements:
+            continue
         sp = store.get_stored_skill(name, entry.version, entry.store_hash, napoln_home)
         if sp is None:
             missing_store += 1
@@ -179,9 +189,8 @@ def run_config_doctor(
 
     # Check 3: Placement validity
     missing_placements = 0
-    for name, entry in mf.skills.items():
-        for agent_id, placement in entry.agents.items():
-            placement_path = Path(placement.path).expanduser()
+    for name, paths in placements.items():
+        for agent_id, placement_path in paths.items():
             if not placement_path.exists():
                 missing_placements += 1
                 issues.append(
@@ -201,9 +210,8 @@ def run_config_doctor(
 
     # Check 4: Provenance files
     provenance_issues = 0
-    for name, entry in mf.skills.items():
-        for agent_id, placement in entry.agents.items():
-            placement_path = Path(placement.path).expanduser()
+    for name, paths in placements.items():
+        for agent_id, placement_path in paths.items():
             prov_file = placement_path / ".napoln"
             if placement_path.exists() and not prov_file.exists():
                 provenance_issues += 1
