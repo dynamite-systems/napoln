@@ -298,8 +298,9 @@ def resolve_git(
     ref = parsed.version
     if not ref and installed_ref and _is_remote_branch(clone_dir, installed_ref):
         ref = installed_ref
+    latest_tag = ""
     if not ref:
-        ref = _resolve_latest_version(clone_dir)
+        ref = latest_tag = _resolve_latest_version(clone_dir)
     if ref:
         _checkout(clone_dir, ref, repo_url)
 
@@ -311,15 +312,16 @@ def resolve_git(
     except ResolverError:
         # The latest semver tag may predate the skills (e.g. a product repo
         # that added skills/ later). Only an auto-picked tag falls back;
-        # an explicit @version is honoured as-is.
-        if parsed.version or not ref:
+        # an explicit @version or a followed branch is honoured as-is.
+        if not latest_tag:
             raise
         branch = _default_branch(clone_dir)
         if not branch:
             raise
         _checkout(clone_dir, f"origin/{branch}", repo_url)
         notice = (
-            f"Latest tag {ref} has no skills; using {branch} @ {_get_head_short_hash(clone_dir)}"
+            f"Latest tag {ref} has no matching skills; "
+            f"using {branch} @ {_get_head_short_hash(clone_dir)}"
         )
         try:
             return _resolve_checkout(clone_dir, parsed, "", source_id, skill_filter, notice)

@@ -417,6 +417,7 @@ class TestResolveGitLatestTagFallback:
         self._git(origin, "add", ".")
         self._git(origin, "commit", "--quiet", "-m", "product")
         self._git(origin, "tag", "v0.180.0")
+        self._git(origin, "branch", "pre-skills")
         for name in ("alpha", "beta"):
             d = origin / "skills" / name
             d.mkdir(parents=True)
@@ -451,7 +452,7 @@ class TestResolveGitLatestTagFallback:
         assert [r.skill_name for r in resolved] == expected
         for r in resolved:
             assert r.version.startswith("0.0.0+")
-            assert r.notice.startswith("Latest tag v0.180.0 has no skills; using main @ ")
+            assert r.notice.startswith("Latest tag v0.180.0 has no matching skills; using main @ ")
 
     def test_picker_offered_from_default_branch(self, product_repo_cache):
         from napoln.errors import MultipleSkillsError
@@ -460,8 +461,16 @@ class TestResolveGitLatestTagFallback:
             resolver.resolve_git(self._parsed(), product_repo_cache)
 
         assert sorted(d.name for d in exc.value.skill_dirs) == ["alpha", "beta"]
-        assert exc.value.notice.startswith("Latest tag v0.180.0 has no skills; using main @ ")
+        assert exc.value.notice.startswith(
+            "Latest tag v0.180.0 has no matching skills; using main @ "
+        )
 
     def test_explicit_version_does_not_fall_back(self, product_repo_cache):
         with pytest.raises(ResolverError, match="No SKILL.md found"):
             resolver.resolve_git(self._parsed("v0.180.0"), product_repo_cache, "*")
+
+    def test_followed_branch_does_not_fall_back(self, product_repo_cache):
+        with pytest.raises(ResolverError, match="No SKILL.md found"):
+            resolver.resolve_git(
+                self._parsed(), product_repo_cache, "*", installed_ref="pre-skills"
+            )
