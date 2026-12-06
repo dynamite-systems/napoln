@@ -58,6 +58,7 @@ def test_resolve_and_store_bad_source(napoln_home):
 def test_store_does_not_depend_on_resolver():
     """store.py must not import resolver.py — dependency is one-way (#43)."""
     import ast
+    import importlib.util
     import inspect
 
     from napoln.core import store
@@ -65,9 +66,12 @@ def test_store_does_not_depend_on_resolver():
     tree = ast.parse(inspect.getsource(store))
     imported = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module)
-            imported.update(f"{node.module}.{alias.name}" for alias in node.names)
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                module = importlib.util.resolve_name("." * node.level + module, store.__package__)
+            imported.add(module)
+            imported.update(f"{module}.{alias.name}" for alias in node.names)
         elif isinstance(node, ast.Import):
             imported.update(alias.name for alias in node.names)
     assert "napoln.core.resolver" not in imported
