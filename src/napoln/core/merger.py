@@ -13,6 +13,8 @@ import tempfile
 from pathlib import Path
 
 from napoln.core.home import NAPOLN_DIR
+from napoln.core.safepath import ensure_within
+from napoln.errors import UnsafePathError
 
 
 def has_git() -> bool:
@@ -136,6 +138,11 @@ def merge_skill(
 
     Returns:
         Tuple of (updated_files, conflicted_files).
+
+    Raises:
+        UnsafePathError: If any file in the working copy resolves outside it,
+            for example through a symlink, or a directory is where a file is
+            expected. Nothing is changed in that case.
     """
     updated_files: list[str] = []
     conflicted_files: list[str] = []
@@ -147,6 +154,15 @@ def merge_skill(
             for f in d.rglob("*"):
                 if f.is_file() and f.name != NAPOLN_DIR:
                     all_files.add(str(f.relative_to(d)))
+
+    for rel_path in all_files:
+        ours = ensure_within(working_copy, working_copy / rel_path, "file in placement")
+        ensure_within(working_copy, ours.parent, "directory in placement", allow_root=True)
+        if ours.is_dir():
+            raise UnsafePathError(
+                f"Invalid file in placement {str(ours)!r}",
+                cause="it is a directory where the skill has a file",
+            )
 
     for rel_path in sorted(all_files):
         ours = working_copy / rel_path

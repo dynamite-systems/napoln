@@ -196,6 +196,17 @@ A skill has two names, and they diverge on collision:
 
 This is pinned by `tests/integration/test_skill_identity.py`.
 
+### Path Safety
+
+Skill names, versions, git refs, store hashes, and placement paths can come from a skill repository or a committed project manifest, so napoln checks each one before using it in a path (`core/safepath.py`):
+
+- Names, versions, and refs may only contain letters, digits, `.`, `_`, `+` and `-`, and must start with a letter, digit or `_`. An install id may have one `:` after its namespace. Git refs, and versions taken from them, may have `/` between parts; a SKILL.md version may not. In store directory names, `/` is written as `%2F`, so `feature/x` is stored as `feature%2Fx-<hash>/`.
+- Empty values, `.` and `..` segments, absolute paths, backslashes, and NUL or other control characters are rejected.
+- Store paths must resolve inside `~/.napoln/store/`. A placement path read from a manifest must be `<agent skills dir>/<install id>` for that manifest's scope, and must not be a symlink to somewhere else. For project scope the agent skills dir must itself resolve inside the project, so a project manifest can only place skills inside the project. Global skills dirs may be symlinks (for example into a dotfiles repo).
+- A skill from a git repo may contain file symlinks only if they resolve inside the cloned repo; symlinked directories inside a skill are rejected. Merges never write through a symlink that leads out of the placement.
+
+A value that fails a check stops the operation for that skill with an error, before anything is written.
+
 ---
 
 ## Core Workflows
@@ -417,6 +428,7 @@ napoln/
 │       │   ├── manifest.py             # Manifest TOML read/write
 │       │   ├── merger.py               # Three-way merge (git merge-file + fallback)
 │       │   ├── resolver.py             # Source resolution (git, local, registry)
+│       │   ├── safepath.py             # Checks names, versions, and paths before use
 │       │   ├── store.py                # Content-addressed store operations
 │       │   └── validator.py            # SKILL.md validation
 │       └── skills/                 # Bundled bootstrap skills

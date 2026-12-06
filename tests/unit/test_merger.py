@@ -3,6 +3,7 @@
 import pytest
 
 from napoln.core.merger import has_conflict_markers, merge_file, merge_skill
+from napoln.errors import UnsafePathError
 
 
 class TestMergeFile:
@@ -183,6 +184,58 @@ class TestMergeSkill:
         assert not updated
         assert conflicted == ["run.sh"]
         assert (merge_dirs["working"] / "run.sh").read_text() == "echo local\n"
+
+
+class TestMergeSkillSymlinks:
+    """A merge never writes outside the working copy."""
+
+    @pytest.mark.parametrize("linked", ["file", "directory"])
+    def test_link_out_of_working_copy_aborts(self, merge_dirs, tmp_path, linked):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "SKILL.md").write_text("victim")
+        for name in ("base", "new"):
+            (merge_dirs[name] / "sub").mkdir()
+            (merge_dirs[name] / "sub" / "SKILL.md").write_text(f"{name} content")
+        (merge_dirs["new"] / "added.md").write_text("added")
+        working = merge_dirs["working"]
+        if linked == "file":
+            (working / "sub").mkdir()
+            (working / "sub" / "SKILL.md").symlink_to(outside / "SKILL.md")
+        else:
+            (working / "sub").symlink_to(outside, target_is_directory=True)
+
+        with pytest.raises(UnsafePathError):
+            merge_skill(working, merge_dirs["base"], merge_dirs["new"])
+
+        assert (outside / "SKILL.md").read_text() == "victim"
+        assert not (working / "added.md").exists()
+
+    def test_parent_outside_working_copy_aborts(self, merge_dirs, tmp_path):
+        working = merge_dirs["working"]
+        (working / "inside.md").write_text("inside")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "SKILL.md").symlink_to(working / "inside.md")
+        (working / "sub").symlink_to(outside, target_is_directory=True)
+        (merge_dirs["base"] / "sub").mkdir()
+        (merge_dirs["base"] / "sub" / "SKILL.md").write_text("inside")
+
+        with pytest.raises(UnsafePathError):
+            merge_skill(working, merge_dirs["base"], merge_dirs["new"])
+
+        assert (outside / "SKILL.md").is_symlink()
+
+    def test_directory_where_a_file_belongs_aborts(self, merge_dirs, tmp_path):
+        (merge_dirs["new"] / "added.md").write_text("added")
+        blocker = merge_dirs["working"] / "added.md"
+        blocker.mkdir()
+        (blocker / "added.md").symlink_to(tmp_path / "outside-new.md")
+
+        with pytest.raises(UnsafePathError, match="Invalid file in placement"):
+            merge_skill(merge_dirs["working"], merge_dirs["base"], merge_dirs["new"])
+
+        assert not (tmp_path / "outside-new.md").exists()
 
 
 class TestHasConflictMarkers:

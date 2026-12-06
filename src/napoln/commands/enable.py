@@ -9,7 +9,7 @@ from napoln import output
 from napoln.core import agents as agents_mod
 from napoln.core import linker, manifest, resolver
 from napoln.core.home import get_napoln_home
-from napoln.errors import NapolnError, PlacementError
+from napoln.errors import NapolnError, PlacementError, UnsafePathError
 from napoln.prompts import SkillChoice, pick_agents, pick_skills
 
 
@@ -69,11 +69,9 @@ def _place_skill_for_agent(
         output.error(f"Failed to retrieve '{skill_name}' from store: {e}")
         return None
 
-    # Get target path
-    target_path = agent_config.skill_path(home, skill_name, scope, project_root)
-
     # Place
     try:
+        target_path = agent_config.skill_path(home, skill_name, scope, project_root)
         link_mode = linker.place_skill(store_path, target_path)
         linker.write_provenance(
             target_path,
@@ -83,7 +81,7 @@ def _place_skill_for_agent(
             link_mode,
         )
         return link_mode
-    except (PlacementError, OSError) as e:
+    except (PlacementError, UnsafePathError, OSError) as e:
         output.error(f"Failed to place '{skill_name}': {e}")
         return None
 
@@ -142,6 +140,7 @@ def run_enable(
         return 0
 
     # Process each agent
+    exit_code = 0
     for agent in target_agents:
         skills_to_enable = _get_skills_to_enable(mf, agent.id)
 
@@ -191,6 +190,8 @@ def run_enable(
                     scope=scope,
                 )
                 enabled_count += 1
+            else:
+                exit_code = 1
 
         # Write manifest after processing this agent
         manifest.write_manifest(mf, manifest_path)
@@ -198,4 +199,4 @@ def run_enable(
         if enabled_count > 0:
             output.success(f"Enabled {enabled_count} skill(s) for {agent.display_name}")
 
-    return 0
+    return exit_code

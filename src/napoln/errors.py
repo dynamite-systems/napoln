@@ -38,6 +38,10 @@ class ResolverError(NapolnError):
     """Raised when source resolution fails."""
 
 
+class UnsafePathError(NapolnError):
+    """Raised when a name, version, ref, or path is not safe to use on the filesystem."""
+
+
 class SourcePathNotFoundError(ResolverError):
     """Raised when a path within a git repository does not exist."""
 

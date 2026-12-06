@@ -219,3 +219,16 @@ class TestWriteProvenance:
 
         with pytest.raises(PlacementError, match="provenance"):
             write_provenance(target, os.fsdecode(b"/skills/bad\xff/my-skill"), "1.0.0", "a", "copy")
+
+    def test_replaces_provenance_symlink_instead_of_following_it(self, tmp_path: Path) -> None:
+        target = tmp_path / "placement"
+        target.mkdir()
+        outside = tmp_path / "outside.txt"
+        outside.write_text("victim")
+        (target / ".napoln").symlink_to(outside)
+
+        write_provenance(target, "owner/repo", "1.0.0", "abc1234", "copy")
+
+        assert outside.read_text() == "victim"
+        assert not (target / ".napoln").is_symlink()
+        assert 'version = "1.0.0"' in (target / ".napoln").read_text()

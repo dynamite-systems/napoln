@@ -10,6 +10,9 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from napoln.core.safepath import check_child_path, check_install_id, ensure_within
+from napoln.errors import UnsafePathError
+
 
 @dataclass(frozen=True)
 class AgentConfig:
@@ -26,12 +29,32 @@ class AgentConfig:
     def project_path(self, project_root: Path) -> Path:
         return project_root / self.project_skill_dir
 
+    def skills_dir(
+        self, home: Path, scope: str = "global", project_root: Path | None = None
+    ) -> Path:
+        """Return the agent's skills directory for a scope.
+
+        Raises:
+            UnsafePathError: For project scope, if the directory resolves
+                outside the project, for example through a committed symlink.
+        """
+        if scope == "project" and project_root:
+            return ensure_within(
+                project_root, self.project_path(project_root), "project skills directory"
+            )
+        return self.global_path(home)
+
     def skill_path(
         self, home: Path, skill_name: str, scope: str = "global", project_root: Path | None = None
     ) -> Path:
-        if scope == "project" and project_root:
-            return self.project_path(project_root) / skill_name
-        return self.global_path(home) / skill_name
+        """Return the placement directory for a skill.
+
+        Raises:
+            UnsafePathError: If skill_name is not a safe install id.
+        """
+        root = self.skills_dir(home, scope, project_root)
+        path = root / check_install_id(skill_name)
+        return check_child_path(path, [root], skill_name, "placement path")
 
 
 # Agent configurations — hardcoded per spec
@@ -226,6 +249,40 @@ def resolve_agents(
     return detect_agents(home, project_root, scope)
 
 
+def check_placement_path(
+    path: str,
+    install_id: str,
+    home: Path,
+    scope: str = "global",
+    project_root: Path | None = None,
+) -> Path:
+    """Return a manifest placement path after checking where it points.
+
+    The path must be `<skills dir>/<install_id>`, where the skills dir belongs
+    to a known agent for the manifest's scope. A project manifest is part of
+    the project's repository, so its paths are not trusted.
+
+    Raises:
+        UnsafePathError: If install_id is unsafe or the path is anywhere else.
+    """
+    check_install_id(install_id)
+    what = f"placement path for {install_id!r}"
+    try:
+        expanded = Path(path).expanduser()
+    except (RuntimeError, ValueError) as e:
+        raise UnsafePathError(f"Invalid {what} {path!r}", cause=str(e)) from e
+    fix = "Fix or remove this skill's entry in the manifest."
+    roots: list[Path] = []
+    for agent in AGENTS.values():
+        try:
+            root = agent.skills_dir(home, scope, project_root)
+        except UnsafePathError:
+            continue
+        if root not in roots:
+            roots.append(root)
+    return check_child_path(expanded, roots, install_id, what, fix)
+
+
 def deduplicate_placements(
     agents: list[AgentConfig],
     skill_name: str,
@@ -241,6 +298,9 @@ def deduplicate_placements(
 
     Returns:
         Dict mapping target skill path to list of agents sharing that path.
+
+    Raises:
+        UnsafePathError: If skill_name is not a safe install id.
     """
     path_to_agents: dict[Path, list[AgentConfig]] = {}
     for agent in agents:

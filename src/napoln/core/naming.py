@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from napoln.core.manifest import Manifest, SkillEntry
 from napoln.core.resolver import ResolvedSource, SourceType, parse_source
-from napoln.errors import ResolverError
+from napoln.core.safepath import ensure_within
+from napoln.errors import ResolverError, UnsafePathError
+
+_UNSAFE_NAMESPACE_CHARS = re.compile(r"[^A-Za-z0-9._+-]")
 
 
 @dataclass(frozen=True)
@@ -44,7 +49,12 @@ def resolve_install_id(
          under some id, and its recorded path no longer holds a skill in the
          checkout → it moved within the repo; reuse that id and entry.
       3. The upstream name is taken by a different source → namespace the install
-         id and report the conflicting source via `collision_with`.
+         id and report the conflicting source via `collision_with`. If that
+         namespaced id is also taken, a short hash of the source is added to
+         the namespace.
+
+    Raises:
+        ResolverError: If every hashed namespace for the source is taken.
       4. None of the above → install id equals `upstream_name`.
     """
     for install_id, entry in manifest.skills.items():
@@ -57,7 +67,19 @@ def resolve_install_id(
 
     conflict = manifest.skills.get(upstream_name)
     if conflict is not None and conflict.source != resolved.source_id:
-        return InstallIdResolution(namespace_for(resolved, upstream_name), None, conflict.source)
+        install_id = namespace_for(resolved, upstream_name)
+        if install_id in manifest.skills:
+            namespace, _, name = install_id.rpartition(":")
+            digest = hashlib.sha256(resolved.source_id.encode("utf-8", "replace")).hexdigest()
+            candidates = (f"{namespace}-{digest[:size]}:{name}" for size in range(7, 65))
+            install_id = next((c for c in candidates if c not in manifest.skills), "")
+            if not install_id:
+                raise ResolverError(
+                    f"Cannot choose an install id for '{upstream_name}' from {resolved.source_id}",
+                    cause="every namespaced id for this source is already in the manifest",
+                    fix="Install it under another name with --name.",
+                )
+        return InstallIdResolution(install_id, None, conflict.source)
 
     return InstallIdResolution(upstream_name, None, None)
 
@@ -86,7 +108,13 @@ def _moved_within_repo(source: str, resolved: ResolvedSource) -> bool:
     old_path = (
         source.removeprefix(repo_id).strip("/") if source.startswith(repo_id) else parsed.path
     )
-    return not (checkout / old_path / "SKILL.md").is_file()
+    try:
+        old_skill_md = ensure_within(
+            checkout, checkout / old_path / "SKILL.md", "recorded skill path"
+        )
+    except UnsafePathError:
+        return False
+    return not old_skill_md.is_file()
 
 
 def namespace_for(resolved: ResolvedSource, skill_name: str) -> str:
@@ -99,18 +127,22 @@ def namespace_for(resolved: ResolvedSource, skill_name: str) -> str:
     Format:
         git    -> "<owner>.<repo>:<skill_name>"
         local  -> "<parent-dir-name>:<skill_name>"
+
+    Characters that are not safe in a path component are replaced with '-',
+    and leading '.', '+' and '-' are dropped, so the namespace is always safe.
     """
     if resolved.source_type == SourceType.GIT and resolved.parsed is not None:
-        return f"{resolved.parsed.owner}.{resolved.parsed.repo}:{skill_name}"
-
-    if resolved.source_type == SourceType.LOCAL:
-        parent = Path(resolved.source_id).parent.name
-        if parent:
-            return f"{parent}:{skill_name}"
+        namespace = f"{resolved.parsed.owner}.{resolved.parsed.repo}"
+    elif resolved.source_type == SourceType.LOCAL:
         # No parent segment available — use the skill dir name itself as a
         # last-resort namespace. Better than producing "<empty>:<name>".
-        return f"{Path(resolved.source_id).name}:{skill_name}"
+        namespace = Path(resolved.source_id).parent.name or Path(resolved.source_id).name
+    else:
+        # Defensive fallback for any future source_type. Should be unreachable today.
+        namespace = resolved.source_id.replace("/", ".").replace(":", "")
+    return f"{_safe_namespace(namespace)}:{skill_name}"
 
-    # Defensive fallback for any future source_type. Should be unreachable today.
-    safe = resolved.source_id.replace("/", ".").replace(":", "")
-    return f"{safe}:{skill_name}"
+
+def _safe_namespace(namespace: str) -> str:
+    """Replace characters that are unsafe in a path component, keeping the result non-empty."""
+    return _UNSAFE_NAMESPACE_CHARS.sub("-", namespace).lstrip(".+-") or "_"

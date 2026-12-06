@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,6 +11,8 @@ import pytest
 from napoln.core.manifest import Manifest, SkillEntry
 from napoln.core.naming import namespace_for, resolve_install_id
 from napoln.core.resolver import ParsedSource, ResolvedSource
+from napoln.core.safepath import check_install_id
+from napoln.errors import ResolverError
 
 
 def _git_resolved(host: str, owner: str, repo: str, path: str = "") -> ResolvedSource:
@@ -71,6 +74,65 @@ def test_namespace_for_local_root_skill_falls_back_to_dir_name():
     resolved = _local_resolved("/shared-name")
     # No parent segment available; deterministic fallback uses the skill dir name.
     assert namespace_for(resolved, "shared-name") == "shared-name:shared-name"
+
+
+@pytest.mark.parametrize(
+    "resolved, expected",
+    [
+        (_local_resolved("/home/u/My Skills/shared-name"), "My-Skills:shared-name"),
+        (_local_resolved("/home/u/.config/shared-name"), "config:shared-name"),
+        (_local_resolved("/home/u/..\x01/shared-name"), "_:shared-name"),
+        (_git_resolved("example.com", "own er", "re\\po"), "own-er.re-po:shared-name"),
+    ],
+    ids=["space", "leading-dot", "only-unsafe", "git-url-owner"],
+)
+def test_namespace_for_replaces_unsafe_characters(resolved, expected):
+    install_id = namespace_for(resolved, "shared-name")
+    assert install_id == expected
+    assert check_install_id(install_id) == install_id
+
+
+def test_namespaced_id_taken_by_another_source_gets_a_hash():
+    first = _local_resolved("/a/My Skills/shared-name")
+    second = _local_resolved("/b/My-Skills/shared-name")
+    mf = Manifest()
+    mf.skills["shared-name"] = _entry("/c/other/shared-name")
+    mf.skills["My-Skills:shared-name"] = _entry(first.source_id)
+
+    result = resolve_install_id(mf, second, "shared-name")
+
+    assert result.install_id.startswith("My-Skills-")
+    assert result.install_id.endswith(":shared-name")
+    assert result.install_id not in mf.skills
+    assert check_install_id(result.install_id) == result.install_id
+    assert resolve_install_id(mf, second, "shared-name") == result
+
+
+def test_hashed_id_is_extended_until_unused():
+    first = _local_resolved("/a/My Skills/shared-name")
+    second = _local_resolved("/b/My-Skills/shared-name")
+    digest = hashlib.sha256(second.source_id.encode()).hexdigest()
+    mf = Manifest()
+    mf.skills["shared-name"] = _entry("/c/other/shared-name")
+    mf.skills["My-Skills:shared-name"] = _entry(first.source_id)
+    mf.skills[f"My-Skills-{digest[:7]}:shared-name"] = _entry("/d/third/shared-name")
+
+    result = resolve_install_id(mf, second, "shared-name")
+
+    assert result.install_id == f"My-Skills-{digest[:8]}:shared-name"
+
+
+def test_exhausted_hashed_ids_raise():
+    second = _local_resolved("/b/My-Skills/shared-name")
+    digest = hashlib.sha256(second.source_id.encode()).hexdigest()
+    mf = Manifest()
+    mf.skills["shared-name"] = _entry("/c/other/shared-name")
+    mf.skills["My-Skills:shared-name"] = _entry("/a/My Skills/shared-name")
+    for size in range(7, 65):
+        mf.skills[f"My-Skills-{digest[:size]}:shared-name"] = _entry(f"/d/{size}/shared-name")
+
+    with pytest.raises(ResolverError, match="Cannot choose an install id"):
+        resolve_install_id(mf, second, "shared-name")
 
 
 def _entry(source: str, name: str = "", version: str = "1.0.0") -> SkillEntry:
@@ -150,6 +212,17 @@ class TestResolveInstallId:
         assert r.install_id == "beta"
         assert r.existing is mf.skills["beta"]
         assert r.collision_with is None
+
+    def test_recorded_path_outside_checkout_is_not_a_move(self, tmp_path):
+        checkout = tmp_path / "checkout"
+        mf = Manifest()
+        mf.skills["beta"] = _entry(source="github.com/o/r/../../outside/beta", name="beta")
+        resolved = self._in_checkout(checkout, "bundle/skills/beta", "bundle/skills/beta")
+
+        r = resolve_install_id(mf, resolved, "beta")
+
+        assert r.install_id == "o.r:beta"
+        assert r.existing is None
 
     def test_same_name_from_same_repo_still_present_namespaces(self, tmp_path):
         """Two same-named skills that both exist in one repo are not a move."""

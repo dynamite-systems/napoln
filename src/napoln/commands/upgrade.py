@@ -17,7 +17,13 @@ from napoln.core.resolver import (
     resolve_git,
     resolve_local,
 )
-from napoln.errors import ResolverError, SourcePathNotFoundError
+from napoln.errors import (
+    PlacementError,
+    ResolverError,
+    SourcePathNotFoundError,
+    StoreError,
+    UnsafePathError,
+)
 
 
 def run_upgrade(
@@ -96,6 +102,12 @@ def _upgrade_skill(
     project_root: Path | None,
 ) -> int:
     """Upgrade a single skill. Returns exit code."""
+    try:
+        placement_paths = manifest.check_entry(skill_name, entry, home, scope, project_root)
+    except UnsafePathError as e:
+        output.error(str(e), cause=e.cause, fix=e.fix)
+        return 1
+
     source = entry.source
     # Resolve new version from source
     try:
@@ -133,8 +145,8 @@ def _upgrade_skill(
         else:
             output.info(f"Cannot upgrade '{skill_name}': unsupported source type.")
             return 0
-    except ResolverError as e:
-        output.error(f"Failed to resolve update for '{skill_name}': {e}", fix=e.fix)
+    except (ResolverError, UnsafePathError) as e:
+        output.error(f"Failed to resolve update for '{skill_name}': {e}", cause=e.cause, fix=e.fix)
         return 1
 
     if resolved.notice:
@@ -160,15 +172,23 @@ def _upgrade_skill(
 
     # Store new version
     if not dry_run:
-        new_store_path, new_content_hash = store.store_skill(
-            resolved.skill_dir, skill_name, new_version, napoln_home
-        )
+        try:
+            new_store_path, new_content_hash = store.store_skill(
+                resolved.skill_dir, skill_name, new_version, napoln_home
+            )
+        except (StoreError, UnsafePathError, OSError) as e:
+            output.error(f"Failed to store '{skill_name}' v{new_version}: {e}")
+            return 1
     else:
         new_content_hash = new_hash
         output.would(f"store '{skill_name}' v{new_version}")
 
     # Get old store base
-    old_store = store.get_stored_skill(skill_name, entry.version, entry.store_hash, napoln_home)
+    try:
+        old_store = store.get_stored_skill(skill_name, entry.version, entry.store_hash, napoln_home)
+    except UnsafePathError as e:
+        output.error(str(e), cause=e.cause, fix=e.fix)
+        return 1
 
     # Merge/replace placements
     agents_to_upgrade = agent_ids if agent_ids else list(entry.agents.keys())
@@ -179,45 +199,58 @@ def _upgrade_skill(
             continue
 
         placement = entry.agents[agent_id]
-        placement_path = Path(placement.path).expanduser()
+        placement_path = placement_paths[agent_id]
         placement_conflicted = False
 
+        replace = force or not old_store or not placement_path.exists()
         if dry_run:
-            if force or not old_store or not placement_path.exists():
+            if replace:
                 output.would(f"replace placement at {placement_path}")
             else:
                 output.would(f"merge changes into {placement_path}")
             continue
 
-        if force or not old_store or not placement_path.exists():
-            # Force or no base for merge — full replace
-            linker.place_skill(new_store_path, placement_path)
-            output.success(f"Replaced '{skill_name}' at {placement_path}")
-        else:
-            # Three-way merge
-            updated, conflicted = merger.merge_skill(placement_path, old_store, new_store_path)
-            if conflicted:
-                has_conflicts = True
-                placement_conflicted = True
-                output.warning(
-                    f"Conflicts in '{skill_name}' at {placement_path}: " + ", ".join(conflicted)
-                )
-            elif updated:
-                output.success(
-                    f"Merged '{skill_name}' at {placement_path} ({len(updated)} files updated)"
-                )
+        updated: list[str] = []
+        conflicted: list[str] = []
+        try:
+            if replace or old_store is None:
+                # Force or no base for merge — full replace
+                linker.place_skill(new_store_path, placement_path)
             else:
-                output.info(f"No changes needed for '{skill_name}' at {placement_path}")
+                # Three-way merge
+                updated, conflicted = merger.merge_skill(placement_path, old_store, new_store_path)
+        except (PlacementError, UnsafePathError, OSError) as e:
+            output.error(f"Failed to update '{skill_name}' at {placement_path}: {e}")
+            return 1
+
+        if replace:
+            output.success(f"Replaced '{skill_name}' at {placement_path}")
+        elif conflicted:
+            has_conflicts = True
+            placement_conflicted = True
+            output.warning(
+                f"Conflicts in '{skill_name}' at {placement_path}: " + ", ".join(conflicted)
+            )
+        elif updated:
+            output.success(
+                f"Merged '{skill_name}' at {placement_path} ({len(updated)} files updated)"
+            )
+        else:
+            output.info(f"No changes needed for '{skill_name}' at {placement_path}")
 
         # Only update provenance for clean placements
         if not placement_conflicted:
-            linker.write_provenance(
-                placement_path,
-                source,
-                new_version,
-                new_content_hash,
-                placement.link_mode,
-            )
+            try:
+                linker.write_provenance(
+                    placement_path,
+                    source,
+                    new_version,
+                    new_content_hash,
+                    placement.link_mode,
+                )
+            except (PlacementError, OSError) as e:
+                output.error(f"Failed to write provenance for '{skill_name}': {e}")
+                return 1
 
     if not dry_run:
         if has_conflicts:

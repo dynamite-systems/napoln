@@ -58,7 +58,7 @@ def project_manifest_with_skill(
     project.mkdir()
     monkeypatch.chdir(project)
 
-    skill_placement = env.home / ".claude" / "skills" / name
+    skill_placement = project / ".claude" / "skills" / name
     manifest_dir = project / ".napoln"
     manifest_dir.mkdir(parents=True, exist_ok=True)
 

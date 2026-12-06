@@ -15,6 +15,14 @@ from pathlib import Path
 
 import yaml
 
+from napoln.core.safepath import (
+    MAX_VERSION_LENGTH,
+    check_component,
+    check_install_id,
+    check_ref,
+    check_tree,
+    ensure_within,
+)
 from napoln.core.store import get_stored_skill, store_skill
 from napoln.errors import MultipleSkillsError, ResolverError, SourcePathNotFoundError
 
@@ -264,7 +272,14 @@ def resolve_git(
 
     Returns:
         ResolvedSource or list of ResolvedSource for multi-skill repos.
+
+    Raises:
+        UnsafePathError: If the requested or resolved ref, a SKILL.md version,
+            or the subpath is not safe to use in a path.
     """
+    if parsed.version:
+        check_ref(parsed.version)
+    check_component(f"{parsed.owner}-{parsed.repo}", "repository owner and name")
     if not shutil.which("git"):
         raise ResolverError(
             "git is not installed",
@@ -340,7 +355,12 @@ def resolve_git(
 
 
 def _checkout(clone_dir: Path, ref: str, repo_url: str) -> None:
-    """Check out a tag, branch, or commit in a cached clone."""
+    """Check out a tag, branch, or commit in a cached clone.
+
+    Raises:
+        UnsafePathError: If ref is not a safe git ref.
+    """
+    check_ref(ref)
     # Check out branches from the remote-tracking ref so a fetch is picked
     # up; the local branch in the cached clone is never fast-forwarded.
     checkout = f"origin/{ref}" if _is_remote_branch(clone_dir, ref) else ref
@@ -404,6 +424,7 @@ def _resolve_checkout(
 
         results = []
         for sd in skill_dirs:
+            check_tree(clone_dir, sd)
             version = resolve_version(sd, ref, clone_dir)
             rel = sd.relative_to(clone_dir)
             sid = f"{source_id}/{rel}" if str(rel) != "." else source_id
@@ -424,7 +445,7 @@ def _resolve_checkout(
         return results
 
     # Single skill resolution
-    skill_dir = _find_skill_in_repo(clone_dir, parsed.path)
+    skill_dir = check_tree(clone_dir, _find_skill_in_repo(clone_dir, parsed.path))
     version = resolve_version(skill_dir, ref, clone_dir)
 
     rel = skill_dir.relative_to(clone_dir)
@@ -483,6 +504,9 @@ def resolve_version(skill_dir: Path, ref: str, repo_dir: Path) -> str:
     2. The git ref (tag/branch) if it looks like a semver
     3. The git ref as-is (branch name, commit)
     4. HEAD short commit hash (e.g. '0.1.0+a3f7c4d' if no semver, or just the hash)
+
+    Raises:
+        UnsafePathError: If the SKILL.md version or the ref is not safe to use in a path.
     """
     # 1. Check SKILL.md metadata
     meta_version = _extract_version(skill_dir)
@@ -494,7 +518,7 @@ def resolve_version(skill_dir: Path, ref: str, repo_dir: Path) -> str:
         v = ref
         if v.startswith("v") and _SEMVER_TAG.match(v):
             v = v[1:]
-        return v
+        return check_ref(v)
 
     # 4. Fall back to HEAD commit hash
     short_hash = _get_head_short_hash(repo_dir)
@@ -559,10 +583,14 @@ def _find_all_skills_in_repo(repo_dir: Path) -> list[Path]:
 
 
 def _discovery_root(repo_dir: Path, subpath: str) -> Path:
-    """Return the directory to search for skills, validating any subpath."""
+    """Return the directory to search for skills, validating any subpath.
+
+    Raises:
+        UnsafePathError: If the subpath resolves outside the repository.
+    """
     if not subpath:
         return repo_dir
-    root = repo_dir / subpath
+    root = ensure_within(repo_dir, repo_dir / subpath, "source path", allow_root=True)
     if not root.is_dir():
         raise SourcePathNotFoundError(
             f"Path '{subpath}' does not exist in the repository",
@@ -598,6 +626,7 @@ def _find_skill_in_repo(repo_dir: Path, subpath: str) -> Path:
     # Convention: skills/ directory
     skills_dir = root / "skills"
     if skills_dir.is_dir():
+        ensure_within(repo_dir, skills_dir, "skills directory")
         skill_dirs = [d for d in skills_dir.iterdir() if d.is_dir() and (d / "SKILL.md").exists()]
         if len(skill_dirs) == 1:
             return skill_dirs[0]
@@ -665,17 +694,24 @@ def _frontmatter_str(value: object, default: str) -> str:
 
 
 def _extract_version(skill_dir: Path) -> str:
-    """Extract version from SKILL.md frontmatter metadata."""
+    """Extract version from SKILL.md frontmatter metadata.
+
+    Raises:
+        UnsafePathError: If the version is not a single safe path component.
+    """
     frontmatter = _read_frontmatter(skill_dir)
     if frontmatter is None:
         return DEFAULT_VERSION
     # Check metadata.version first, then version
     metadata = frontmatter.get("metadata", {})
     if isinstance(metadata, dict) and "version" in metadata:
-        return _frontmatter_str(metadata["version"], DEFAULT_VERSION)
-    if "version" in frontmatter:
-        return _frontmatter_str(frontmatter["version"], DEFAULT_VERSION)
-    return DEFAULT_VERSION
+        raw = metadata["version"]
+    elif "version" in frontmatter:
+        raw = frontmatter["version"]
+    else:
+        return DEFAULT_VERSION
+    version = _frontmatter_str(raw, DEFAULT_VERSION)
+    return check_component(version, "SKILL.md version", max_length=MAX_VERSION_LENGTH)
 
 
 def extract_description(skill_dir: Path) -> str:
@@ -772,8 +808,9 @@ def resolve_and_store(
     """Resolve a source and store the skill. Returns (store_path, content_hash).
 
     Handles local paths, git sources, and the special "bundled" source.
-    Raises ResolverError or StoreError on failure.
+    Raises ResolverError, StoreError, or UnsafePathError on failure.
     """
+    check_install_id(skill_name)
     if source == "bundled":
         skill_dir = Path(__file__).parent.parent / "skills" / skill_name
         if not (skill_dir.exists() and (skill_dir / "SKILL.md").exists()):
@@ -813,7 +850,8 @@ def ensure_stored(
 ) -> Path:
     """Return the store path for a skill, re-fetching from source if missing.
 
-    Raises ResolverError or StoreError if the skill can't be found or fetched.
+    Raises ResolverError or StoreError if the skill can't be found or fetched,
+    or UnsafePathError if the name, version, or hash is not safe to use in a path.
     """
     store_path = get_stored_skill(skill_name, version, store_hash, napoln_home)
     if store_path is not None:

@@ -155,6 +155,8 @@ def write_provenance(
 ) -> None:
     """Write the napoln provenance file to a placement.
 
+    An existing provenance symlink is replaced rather than written through.
+
     Raises:
         PlacementError: If the provenance cannot be encoded, such as a source
             path containing non-UTF-8 bytes.
@@ -168,8 +170,11 @@ def write_provenance(
         f'installed = "{now}"\n'
         f'napoln_version = "{__version__}"\n'
     )
+    provenance_path = target_dir / NAPOLN_DIR
+    if provenance_path.is_symlink():
+        provenance_path.unlink()
     try:
-        (target_dir / NAPOLN_DIR).write_text(provenance)
+        provenance_path.write_text(provenance)
     except UnicodeEncodeError as e:
         raise PlacementError(
             f"Cannot write provenance for {target_dir}",

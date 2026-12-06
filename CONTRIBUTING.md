@@ -39,6 +39,7 @@ src/napoln/
 │   ├── manifest.py     # Manifest TOML read/write
 │   ├── merger.py       # Three-way merge (git merge-file + fallback)
 │   ├── resolver.py     # Source resolution (git, local, registry)
+│   ├── safepath.py     # Checks names, versions, and paths before use
 │   ├── store.py        # Content-addressed store
 │   └── validator.py    # SKILL.md validation
 └── skills/             # Bundled bootstrap skill

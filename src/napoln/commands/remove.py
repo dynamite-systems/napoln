@@ -7,8 +7,10 @@ from pathlib import Path
 
 from napoln import output
 from napoln.core import manifest
+from napoln.core.agents import check_placement_path
 from napoln.core.home import get_napoln_home
 from napoln.core.resolver import normalize_source_for_match
+from napoln.errors import UnsafePathError
 
 
 def _resolve_from_source(
@@ -89,6 +91,8 @@ def run_remove(
             manifest_path=manifest_path,
             agent_ids=agent_ids,
             dry_run=dry_run,
+            scope=scope,
+            project_root=project_root,
         )
         if result != 0:
             exit_code = 1
@@ -106,8 +110,13 @@ def _remove_single(
     manifest_path: Path,
     agent_ids: list[str] | None,
     dry_run: bool,
+    scope: str = "global",
+    project_root: Path | None = None,
 ) -> int:
     """Remove a single skill from manifest and filesystem.
+
+    Nothing is deleted, and the entry is kept, if any of its placement paths
+    points outside the agent skills directories for the scope.
 
     Returns:
         0 on success, 1 on error.
@@ -121,17 +130,26 @@ def _remove_single(
     # Determine which agents to remove
     agents_to_remove = agent_ids if agent_ids else list(entry.agents.keys())
 
-    for agent_id in agents_to_remove:
-        if agent_id not in entry.agents:
-            continue
+    try:
+        placement_paths = [
+            check_placement_path(
+                entry.agents[agent_id].path, name, Path.home(), scope, project_root
+            )
+            for agent_id in agents_to_remove
+            if agent_id in entry.agents
+        ]
+    except UnsafePathError as e:
+        output.error(str(e), cause=e.cause, fix=e.fix)
+        return 1
 
-        placement = entry.agents[agent_id]
-        placement_path = Path(placement.path).expanduser()
-
+    for placement_path in placement_paths:
         if dry_run:
             output.would(f"remove placement {placement_path}")
         else:
-            if placement_path.exists():
+            if placement_path.is_symlink():
+                placement_path.unlink()
+                output.success(f"Removed placement: {placement_path}")
+            elif placement_path.exists():
                 shutil.rmtree(placement_path)
                 output.success(f"Removed placement: {placement_path}")
             else:
