@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.14](https://github.com/dynamite-systems/napoln/compare/v0.2.13...v0.2.14) (2026-12-06)
+
+
+### Bug Fixes
+
+* replace broad except Exception with specific exception types ([#105](https://github.com/dynamite-systems/napoln/issues/105)) ([5a07df4](https://github.com/dynamite-systems/napoln/commit/5a07df471bab2b9596739431a3848f169d8d4370)), closes [#46](https://github.com/dynamite-systems/napoln/issues/46)
+* validate skill-provided versions and names before using them in paths ([#143](https://github.com/dynamite-systems/napoln/issues/143)) ([09d01cc](https://github.com/dynamite-systems/napoln/commit/09d01cc442c009f3a4f63503129903a9c373c475))
+
 ## [0.2.13](https://github.com/dynamite-systems/napoln/compare/v0.2.12...v0.2.13) (2026-12-06)
 
 
