@@ -52,6 +52,9 @@ def resolve_install_id(
          id and report the conflicting source via `collision_with`. If that
          namespaced id is also taken, a short hash of the source is added to
          the namespace.
+
+    Raises:
+        ResolverError: If every hashed namespace for the source is taken.
       4. None of the above → install id equals `upstream_name`.
     """
     for install_id, entry in manifest.skills.items():
@@ -68,10 +71,14 @@ def resolve_install_id(
         if install_id in manifest.skills:
             namespace, _, name = install_id.rpartition(":")
             digest = hashlib.sha256(resolved.source_id.encode("utf-8", "replace")).hexdigest()
-            size = 7
-            while f"{namespace}-{digest[:size]}:{name}" in manifest.skills and size < len(digest):
-                size += 1
-            install_id = f"{namespace}-{digest[:size]}:{name}"
+            candidates = (f"{namespace}-{digest[:size]}:{name}" for size in range(7, 65))
+            install_id = next((c for c in candidates if c not in manifest.skills), "")
+            if not install_id:
+                raise ResolverError(
+                    f"Cannot choose an install id for '{upstream_name}' from {resolved.source_id}",
+                    cause="every namespaced id for this source is already in the manifest",
+                    fix="Install it under another name with --name.",
+                )
         return InstallIdResolution(install_id, None, conflict.source)
 
     return InstallIdResolution(upstream_name, None, None)

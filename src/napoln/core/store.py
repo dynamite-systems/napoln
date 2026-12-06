@@ -13,9 +13,10 @@ from pathlib import Path
 from napoln.core.hasher import hash_skill
 from napoln.core.home import NAPOLN_DIR
 from napoln.core.safepath import check_hash, check_install_id, check_ref, ensure_within
-from napoln.errors import StoreError
+from napoln.errors import StoreError, UnsafePathError
 
 _ENTRY_NAME_RE = re.compile(r".+-[0-9a-f]{7,64}")
+_MAX_ENTRY_NAME_LENGTH = 250
 
 
 def get_store_dir(napoln_home: Path) -> Path:
@@ -43,8 +44,14 @@ def _entry_path(store: Path, skill_name: str, version: str, content_hash: str) -
     check_install_id(skill_name)
     check_ref(version, "version")
     check_hash(content_hash)
-    path = store / skill_name / entry_dir_name(version, content_hash)
-    return ensure_within(store, path, "store path")
+    name = entry_dir_name(version, content_hash)
+    if len(name) > _MAX_ENTRY_NAME_LENGTH:
+        raise UnsafePathError(
+            f"Invalid version {version!r}",
+            cause=f"its store directory name is longer than {_MAX_ENTRY_NAME_LENGTH} characters",
+            fix="Use a shorter version or branch name.",
+        )
+    return ensure_within(store, store / skill_name / name, "store path")
 
 
 def _hash_skill(skill_dir: Path, skill_name: str) -> str:

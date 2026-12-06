@@ -283,7 +283,11 @@ def _install_single_skill(
     version: str = resolved.version
     upstream_name: str = skill_name
 
-    resolution = resolve_install_id(mf, resolved, upstream_name)
+    try:
+        resolution = resolve_install_id(mf, resolved, upstream_name)
+    except ResolverError as e:
+        output.error(str(e), cause=e.cause, fix=e.fix)
+        return 1
     install_id: str = resolution.install_id
 
     if resolution.existing is not None:

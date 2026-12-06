@@ -211,6 +211,21 @@ class TestMergeSkillSymlinks:
         assert (outside / "SKILL.md").read_text() == "victim"
         assert not (working / "added.md").exists()
 
+    def test_parent_outside_working_copy_aborts(self, merge_dirs, tmp_path):
+        working = merge_dirs["working"]
+        (working / "inside.md").write_text("inside")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "SKILL.md").symlink_to(working / "inside.md")
+        (working / "sub").symlink_to(outside, target_is_directory=True)
+        (merge_dirs["base"] / "sub").mkdir()
+        (merge_dirs["base"] / "sub" / "SKILL.md").write_text("inside")
+
+        with pytest.raises(UnsafePathError):
+            merge_skill(working, merge_dirs["base"], merge_dirs["new"])
+
+        assert (outside / "SKILL.md").is_symlink()
+
     def test_directory_where_a_file_belongs_aborts(self, merge_dirs, tmp_path):
         (merge_dirs["new"] / "added.md").write_text("added")
         blocker = merge_dirs["working"] / "added.md"

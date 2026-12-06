@@ -157,6 +157,7 @@ def merge_skill(
 
     for rel_path in all_files:
         ours = ensure_within(working_copy, working_copy / rel_path, "file in placement")
+        ensure_within(working_copy, ours.parent, "directory in placement", allow_root=True)
         if ours.is_dir():
             raise UnsafePathError(
                 f"Invalid file in placement {str(ours)!r}",

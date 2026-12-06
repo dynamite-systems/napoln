@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from napoln.core.manifest import Manifest, SkillEntry
 from napoln.core.naming import namespace_for, resolve_install_id
 from napoln.core.resolver import ParsedSource, ResolvedSource
 from napoln.core.safepath import check_install_id
+from napoln.errors import ResolverError
 
 
 def _git_resolved(host: str, owner: str, repo: str, path: str = "") -> ResolvedSource:
@@ -107,8 +109,6 @@ def test_namespaced_id_taken_by_another_source_gets_a_hash():
 
 
 def test_hashed_id_is_extended_until_unused():
-    import hashlib
-
     first = _local_resolved("/a/My Skills/shared-name")
     second = _local_resolved("/b/My-Skills/shared-name")
     digest = hashlib.sha256(second.source_id.encode()).hexdigest()
@@ -120,6 +120,19 @@ def test_hashed_id_is_extended_until_unused():
     result = resolve_install_id(mf, second, "shared-name")
 
     assert result.install_id == f"My-Skills-{digest[:8]}:shared-name"
+
+
+def test_exhausted_hashed_ids_raise():
+    second = _local_resolved("/b/My-Skills/shared-name")
+    digest = hashlib.sha256(second.source_id.encode()).hexdigest()
+    mf = Manifest()
+    mf.skills["shared-name"] = _entry("/c/other/shared-name")
+    mf.skills["My-Skills:shared-name"] = _entry("/a/My Skills/shared-name")
+    for size in range(7, 65):
+        mf.skills[f"My-Skills-{digest[:size]}:shared-name"] = _entry(f"/d/{size}/shared-name")
+
+    with pytest.raises(ResolverError, match="Cannot choose an install id"):
+        resolve_install_id(mf, second, "shared-name")
 
 
 def _entry(source: str, name: str = "", version: str = "1.0.0") -> SkillEntry:
