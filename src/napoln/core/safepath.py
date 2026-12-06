@@ -214,13 +214,15 @@ def find_outside(root: Path, top: Path, what: str = "local source") -> Path | No
     """Return top, or the first path under it, that resolves outside root.
 
     Symlinks are followed, because copying a directory follows them. Each
-    resolved directory is visited once, so symlink cycles end.
+    resolved directory is visited once, so symlink cycles end. A path that
+    does not exist is resolved as far as it can be.
 
     Returns:
         None if top and everything reachable under it resolves inside root.
 
     Raises:
-        UnsafePathError: If a path cannot be resolved or a directory cannot be read.
+        UnsafePathError: If a path cannot be resolved, such as a symlink that
+            points to itself, or a directory cannot be read.
     """
     resolved_root = _resolve(root, "root directory")
     seen: set[Path] = set()
@@ -228,6 +230,12 @@ def find_outside(root: Path, top: Path, what: str = "local source") -> Path | No
     while pending:
         path = pending.pop()
         resolved = _resolve(path, what)
+        try:
+            path.resolve(strict=True)
+        except FileNotFoundError:
+            pass
+        except (OSError, RuntimeError) as e:
+            raise UnsafePathError(f"Cannot resolve {what} {str(path)!r}", cause=str(e)) from e
         if not resolved.is_relative_to(resolved_root):
             return path
         if resolved in seen or not resolved.is_dir():

@@ -562,6 +562,17 @@ class TestProjectLocalSources:
         _assert_clean_failure(result, "Cannot resolve local source for 'good': ./loop")
         assert not project.placement.exists()
 
+    def test_install_refuses_symlink_loop_inside_source(self, cli, project):
+        shutil.rmtree(project.placement)
+        loop = project.root / "src" / "good" / "loop"
+        loop.symlink_to(loop)
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "Cannot resolve local source")
+        assert str(loop) in result.output
+        assert not project.placement.exists()
+
     def test_install_handles_overlong_bare_source(self, cli, project):
         project.edit(source="a" * 300)
 

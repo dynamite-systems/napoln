@@ -334,3 +334,16 @@ class TestFindOutside:
         (root / "skill" / "sub" / "loop").symlink_to(root / "skill", target_is_directory=True)
 
         assert find_outside(root, root / "skill") is None
+
+    def test_self_referencing_link_is_refused(self, root):
+        loop = root / "skill" / "sub" / "loop"
+        loop.symlink_to(loop)
+
+        with pytest.raises(UnsafePathError, match="Cannot resolve local source") as exc:
+            find_outside(root, root / "skill")
+        assert str(loop) in str(exc.value)
+
+    def test_dangling_link_inside_is_allowed(self, root):
+        (root / "skill" / "gone").symlink_to(root / "missing")
+
+        assert find_outside(root, root / "skill") is None
