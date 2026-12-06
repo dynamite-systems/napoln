@@ -7,6 +7,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from reflink.error import ReflinkImpossibleError
 
 from napoln.core.linker import clone_file, place_skill, restore_placement, write_provenance
 
@@ -77,6 +78,29 @@ class TestPlaceSkill:
         assert (target / "references" / "guide.md").read_text() == "# Guide"
         assert (target / "references" / "deep" / "nested.md").read_text() == "# Nested"
 
+    @pytest.mark.parametrize(
+        "error",
+        [
+            Exception("BUG: errno ENOTSUP not implemented"),
+            ReflinkImpossibleError("EXDEV"),
+            NotImplementedError(),
+            OSError("EINVAL"),
+        ],
+        ids=["unmapped-errno", "impossible", "not-implemented", "oserror"],
+    )
+    def test_falls_back_to_copy_when_reflink_fails(self, tmp_path, store_skill, monkeypatch, error):
+        """Any reflink failure, including its bare Exception for unmapped errnos, copies."""
+
+        def failing_reflink(src: str, dst: str) -> None:
+            raise error
+
+        monkeypatch.setattr("reflink.reflink", failing_reflink)
+        target = tmp_path / "target" / "my-skill"
+
+        assert place_skill(store_skill, target) == "copy"
+        assert (target / "SKILL.md").read_text() == "# Hello"
+        assert (target / "scripts" / "run.sh").read_text() == "#!/bin/bash"
+
 
 class TestCloneFile:
     """File-level clone with copy fallback."""
@@ -104,6 +128,17 @@ class TestCloneFile:
         dst = tmp_path / "dst.txt"
         mode = clone_file(src_file, dst)
         assert mode in ("clone", "copy")
+
+    def test_programming_errors_propagate(self, tmp_path, src_file, monkeypatch):
+        """Exception subclasses outside reflink's failure modes are not masked by the fallback."""
+
+        def broken_reflink(src: str, dst: str) -> None:
+            raise TypeError("bad argument")
+
+        monkeypatch.setattr("reflink.reflink", broken_reflink)
+
+        with pytest.raises(TypeError):
+            clone_file(src_file, tmp_path / "dst.txt")
 
 
 class TestRestorePlacement:

@@ -16,7 +16,13 @@ from napoln.errors import PlacementError
 
 
 def _reflink_copy(src: Path, dst: Path) -> None:
-    """Attempt a reflink (copy-on-write) clone of a single file."""
+    """Attempt a reflink (copy-on-write) clone of a single file.
+
+    Every reflink failure is raised as OSError so callers fall back to a copy.
+    The reflink package raises a bare ``Exception`` for errno values it does not
+    map, such as ENOTSUP from clonefile on non-APFS macOS volumes. Subclasses of
+    ``Exception`` outside its documented failure modes still propagate.
+    """
     try:
         import reflink as reflink_mod
     except ImportError:
@@ -33,6 +39,10 @@ def _reflink_copy(src: Path, dst: Path) -> None:
         reflink_mod.reflink(str(src), str(dst))
     except _reflink_errors:
         raise OSError("reflink not supported")
+    except Exception as e:
+        if type(e) is not Exception:
+            raise
+        raise OSError(f"reflink failed: {e}") from e
 
 
 def clone_file(src: Path, dst: Path) -> str:
