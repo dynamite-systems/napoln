@@ -273,6 +273,27 @@ class TestSkillVersionIsChecked:
         assert resolve_local(_local_parsed(skill_dir)).version == expected
 
 
+class TestRepoIdentityIsChecked:
+    @pytest.mark.parametrize(
+        "owner, repo", [("a\\b", "repo"), ("owner", "re\x00po"), ("-x", "repo"), ("", "")]
+    )
+    def test_unsafe_owner_or_repo_raises_before_touching_cache(self, tmp_path, owner, repo):
+        parsed = ParsedSource(
+            source_type="git",
+            host="github.com",
+            owner=owner,
+            repo=repo,
+            path="",
+            version="",
+            original="x",
+        )
+
+        with pytest.raises(UnsafePathError, match="repository owner and name"):
+            resolver.resolve_git(parsed, tmp_path / "cache")
+
+        assert not (tmp_path / "cache").exists()
+
+
 class TestRepoSubpathIsContained:
     @pytest.mark.parametrize("subpath", ["../outside", "skills/../../outside", "/abs"])
     def test_subpath_outside_clone_raises(self, tmp_path, subpath):

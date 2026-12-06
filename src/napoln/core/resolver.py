@@ -20,6 +20,7 @@ from napoln.core.safepath import (
     check_component,
     check_install_id,
     check_ref,
+    check_tree,
     ensure_within,
 )
 from napoln.core.store import get_stored_skill, store_skill
@@ -278,6 +279,7 @@ def resolve_git(
     """
     if parsed.version:
         check_ref(parsed.version)
+    check_component(f"{parsed.owner}-{parsed.repo}", "repository owner and name")
     if not shutil.which("git"):
         raise ResolverError(
             "git is not installed",
@@ -324,7 +326,6 @@ def resolve_git(
     if not ref:
         ref = latest_tag = _resolve_latest_version(clone_dir)
     if ref:
-        check_ref(ref)
         _checkout(clone_dir, ref, repo_url)
 
     source_id = f"{parsed.host}/{parsed.owner}/{parsed.repo}"
@@ -354,7 +355,12 @@ def resolve_git(
 
 
 def _checkout(clone_dir: Path, ref: str, repo_url: str) -> None:
-    """Check out a tag, branch, or commit in a cached clone."""
+    """Check out a tag, branch, or commit in a cached clone.
+
+    Raises:
+        UnsafePathError: If ref is not a safe git ref.
+    """
+    check_ref(ref)
     # Check out branches from the remote-tracking ref so a fetch is picked
     # up; the local branch in the cached clone is never fast-forwarded.
     checkout = f"origin/{ref}" if _is_remote_branch(clone_dir, ref) else ref
@@ -418,6 +424,7 @@ def _resolve_checkout(
 
         results = []
         for sd in skill_dirs:
+            check_tree(clone_dir, sd)
             version = resolve_version(sd, ref, clone_dir)
             rel = sd.relative_to(clone_dir)
             sid = f"{source_id}/{rel}" if str(rel) != "." else source_id
@@ -438,7 +445,7 @@ def _resolve_checkout(
         return results
 
     # Single skill resolution
-    skill_dir = _find_skill_in_repo(clone_dir, parsed.path)
+    skill_dir = check_tree(clone_dir, _find_skill_in_repo(clone_dir, parsed.path))
     version = resolve_version(skill_dir, ref, clone_dir)
 
     rel = skill_dir.relative_to(clone_dir)

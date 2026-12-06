@@ -160,14 +160,14 @@ def ensure_within(root: Path, path: Path, what: str, *, allow_root: bool = False
 
 
 def check_child_path(path: Path, roots: list[Path], name: str, what: str, fix: str = "") -> Path:
-    """Return path if it is `<root>/<name>` for one of roots, after resolving the parent.
+    """Return path if it is `<root>/<name>` for one of roots.
 
-    Only the parent is resolved, so a placement that is itself a symlink is
-    still accepted; its location is what matters.
+    The parent must resolve to one of roots, and if path is a symlink it must
+    resolve inside that same root.
 
     Raises:
-        UnsafePathError: If the last component is not name, or the parent does
-            not resolve to one of roots.
+        UnsafePathError: If the last component is not name, the parent does not
+            resolve to one of roots, or path resolves outside its root.
     """
     if path.name != name or ".." in path.parts:
         raise UnsafePathError(
@@ -182,4 +182,36 @@ def check_child_path(path: Path, roots: list[Path], name: str, what: str, fix: s
             cause="it is not inside a known agent skills directory for this scope",
             fix=fix,
         )
+    resolved = _resolve(path, what)
+    if resolved == parent or not resolved.is_relative_to(parent):
+        raise UnsafePathError(
+            f"Invalid {what} {str(path)!r}",
+            cause=f"it is a symlink that resolves outside {path.parent}",
+            fix=fix,
+        )
     return path
+
+
+def check_tree(root: Path, top: Path, what: str = "skill directory") -> Path:
+    """Return top if it, and everything reachable under it, resolves inside root.
+
+    Symlinked directories are followed, each real directory once, so files
+    outside root can never be read, hashed, or copied as part of top.
+
+    Raises:
+        UnsafePathError: If top or any symlink under it resolves outside root.
+    """
+    seen: set[Path] = set()
+    pending = [top]
+    while pending:
+        directory = pending.pop()
+        real = _resolve(ensure_within(root, directory, what, allow_root=True), what)
+        if real in seen:
+            continue
+        seen.add(real)
+        for entry in directory.iterdir():
+            if entry.is_symlink():
+                ensure_within(root, entry, f"symlink in {what}", allow_root=True)
+            if entry.is_dir():
+                pending.append(entry)
+    return top

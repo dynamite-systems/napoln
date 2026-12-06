@@ -111,6 +111,30 @@ class TestCheckPlacementPath:
         with pytest.raises(UnsafePathError):
             check_placement_path(path.format(home=tmp_path), "my-skill", tmp_path, scope, project)
 
+    def test_rejects_project_skills_dir_linked_out_of_project(self, tmp_path):
+        project = tmp_path / "project"
+        project.mkdir()
+        outside = tmp_path / "outside"
+        (outside / "skills" / "my-skill").mkdir(parents=True)
+        (project / ".claude").symlink_to(outside, target_is_directory=True)
+        path = str(project / ".claude" / "skills" / "my-skill")
+
+        with pytest.raises(UnsafePathError):
+            check_placement_path(path, "my-skill", tmp_path, "project", project)
+        with pytest.raises(UnsafePathError):
+            AGENTS["claude-code"].skill_path(tmp_path, "my-skill", "project", project)
+
+    def test_accepts_global_skills_dir_linked_elsewhere(self, tmp_path):
+        home = tmp_path / "home"
+        home.mkdir()
+        dotfiles = tmp_path / "dotfiles" / "claude"
+        (dotfiles / "skills").mkdir(parents=True)
+        (home / ".claude").symlink_to(dotfiles, target_is_directory=True)
+        path = str(home / ".claude" / "skills" / "my-skill")
+
+        assert check_placement_path(path, "my-skill", home, "global")
+        assert AGENTS["claude-code"].skill_path(home, "my-skill")
+
     def test_rejects_unsafe_install_id(self, tmp_path):
         with pytest.raises(UnsafePathError):
             check_placement_path(str(tmp_path / ".claude"), "..", tmp_path, "global")

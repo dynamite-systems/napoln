@@ -90,6 +90,22 @@ def test_namespace_for_replaces_unsafe_characters(resolved, expected):
     assert check_install_id(install_id) == install_id
 
 
+def test_namespaced_id_taken_by_another_source_gets_a_hash():
+    first = _local_resolved("/a/My Skills/shared-name")
+    second = _local_resolved("/b/My-Skills/shared-name")
+    mf = Manifest()
+    mf.skills["shared-name"] = _entry("/c/other/shared-name")
+    mf.skills["My-Skills:shared-name"] = _entry(first.source_id)
+
+    result = resolve_install_id(mf, second, "shared-name")
+
+    assert result.install_id.startswith("My-Skills-")
+    assert result.install_id.endswith(":shared-name")
+    assert result.install_id not in mf.skills
+    assert check_install_id(result.install_id) == result.install_id
+    assert resolve_install_id(mf, second, "shared-name") == result
+
+
 def _entry(source: str, name: str = "", version: str = "1.0.0") -> SkillEntry:
     return SkillEntry(
         source=source,
@@ -167,6 +183,17 @@ class TestResolveInstallId:
         assert r.install_id == "beta"
         assert r.existing is mf.skills["beta"]
         assert r.collision_with is None
+
+    def test_recorded_path_outside_checkout_is_not_a_move(self, tmp_path):
+        checkout = tmp_path / "checkout"
+        mf = Manifest()
+        mf.skills["beta"] = _entry(source="github.com/o/r/../../outside/beta", name="beta")
+        resolved = self._in_checkout(checkout, "bundle/skills/beta", "bundle/skills/beta")
+
+        r = resolve_install_id(mf, resolved, "beta")
+
+        assert r.install_id == "o.r:beta"
+        assert r.existing is None
 
     def test_same_name_from_same_repo_still_present_namespaces(self, tmp_path):
         """Two same-named skills that both exist in one repo are not a move."""

@@ -140,6 +140,7 @@ def run_enable(
         return 0
 
     # Process each agent
+    exit_code = 0
     for agent in target_agents:
         skills_to_enable = _get_skills_to_enable(mf, agent.id)
 
@@ -189,6 +190,8 @@ def run_enable(
                     scope=scope,
                 )
                 enabled_count += 1
+            else:
+                exit_code = 1
 
         # Write manifest after processing this agent
         manifest.write_manifest(mf, manifest_path)
@@ -196,4 +199,4 @@ def run_enable(
         if enabled_count > 0:
             output.success(f"Enabled {enabled_count} skill(s) for {agent.display_name}")
 
-    return 0
+    return exit_code

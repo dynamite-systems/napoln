@@ -10,6 +10,7 @@ from napoln.core.safepath import (
     check_hash,
     check_install_id,
     check_ref,
+    check_tree,
     ensure_within,
 )
 from napoln.errors import UnsafePathError
@@ -187,7 +188,77 @@ class TestCheckChildPath:
             check_child_path(roots[0] / "other", roots, "my-skill", "placement path")
         assert "my-skill" in exc.value.cause
 
+    def test_rejects_placement_symlink_out_of_root(self, tmp_path):
+        root = tmp_path / ".claude" / "skills"
+        root.mkdir(parents=True)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (root / "my-skill").symlink_to(outside, target_is_directory=True)
+
+        with pytest.raises(UnsafePathError) as exc:
+            check_child_path(root / "my-skill", [root], "my-skill", "placement path")
+        assert "symlink" in exc.value.cause
+
+    def test_accepts_placement_symlink_within_root(self, tmp_path):
+        root = tmp_path / ".claude" / "skills"
+        (root / "real").mkdir(parents=True)
+        (root / "my-skill").symlink_to(root / "real", target_is_directory=True)
+
+        assert check_child_path(root / "my-skill", [root], "my-skill", "placement path")
+
     def test_rejects_nul_in_parent(self, tmp_path):
         roots = [tmp_path / ".claude" / "skills"]
         with pytest.raises(UnsafePathError):
             check_child_path(tmp_path / "a\x00b" / "my-skill", roots, "my-skill", "placement path")
+
+
+class TestCheckTree:
+    @pytest.fixture
+    def repo(self, tmp_path):
+        repo = tmp_path / "repo"
+        skill = repo / "skills" / "alpha"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("x")
+        (repo / "shared").mkdir()
+        (repo / "shared" / "ref.md").write_text("shared")
+        (tmp_path / "secret.txt").write_text("secret")
+        return repo
+
+    def test_accepts_links_inside_repo(self, repo):
+        skill = repo / "skills" / "alpha"
+        (skill / "ref.md").symlink_to(repo / "shared" / "ref.md")
+        (skill / "shared").symlink_to(repo / "shared", target_is_directory=True)
+        (skill / "loop").symlink_to(skill, target_is_directory=True)
+
+        assert check_tree(repo, skill) == skill
+
+    def test_rejects_file_link_outside_repo(self, repo, tmp_path):
+        skill = repo / "skills" / "alpha"
+        (skill / "key").symlink_to(tmp_path / "secret.txt")
+
+        with pytest.raises(UnsafePathError, match="symlink in skill directory"):
+            check_tree(repo, skill)
+
+    def test_rejects_directory_link_outside_repo(self, repo, tmp_path):
+        skill = repo / "skills" / "alpha"
+        (skill / "keys").symlink_to(tmp_path, target_is_directory=True)
+
+        with pytest.raises(UnsafePathError):
+            check_tree(repo, skill)
+
+    def test_rejects_link_reached_through_another_link(self, repo, tmp_path):
+        skill = repo / "skills" / "alpha"
+        (repo / "shared" / "key").symlink_to(tmp_path / "secret.txt")
+        (skill / "shared").symlink_to(repo / "shared", target_is_directory=True)
+
+        with pytest.raises(UnsafePathError):
+            check_tree(repo, skill)
+
+    def test_rejects_skill_directory_that_is_a_link_outside(self, repo, tmp_path):
+        outside = tmp_path / "outside-skill"
+        outside.mkdir()
+        (outside / "SKILL.md").write_text("x")
+        (repo / "skills" / "beta").symlink_to(outside, target_is_directory=True)
+
+        with pytest.raises(UnsafePathError):
+            check_tree(repo, repo / "skills" / "beta")

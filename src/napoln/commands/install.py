@@ -38,6 +38,10 @@ def _sync_manifest(
             store_path = resolver.ensure_stored(
                 skill_name, entry.version, entry.store_hash, entry.source, napoln_home
             )
+        except UnsafePathError as e:
+            output.error(str(e), cause=e.cause, fix=e.fix)
+            errors += 1
+            continue
         except (NapolnError, OSError):
             output.warning(
                 f"Cannot restore '{skill_name}' — source unavailable. Run `napoln add` to re-fetch."

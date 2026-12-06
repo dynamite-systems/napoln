@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from napoln.commands.enable import _get_skills_to_enable, _place_skill_for_agent
+from napoln.commands.enable import _get_skills_to_enable, _place_skill_for_agent, run_enable
 from napoln.core import manifest as manifest_mod
 from napoln.core.agents import AGENTS
 
@@ -159,3 +159,21 @@ class TestPlaceSkillForAgent:
                 "global",
                 None,
             )
+
+
+class TestRunEnableExitCode:
+    def test_failed_placement_returns_error(self, tmp_path, env_vars, napoln_home, monkeypatch):
+        for key, value in env_vars.items():
+            monkeypatch.setenv(key, value)
+        mf = manifest_mod.Manifest()
+        mf.skills["gone"] = manifest_mod.SkillEntry(
+            source=str(tmp_path / "gone"),
+            version="1.0.0",
+            store_hash="abc1234",
+            installed="2024-01-01T00:00:00Z",
+            updated="2024-01-01T00:00:00Z",
+        )
+        manifest_mod.write_manifest(mf, napoln_home / "manifest.toml")
+        monkeypatch.setattr("napoln.commands.enable.pick_skills", lambda choices: choices)
+
+        assert run_enable(["claude-code"]) == 1

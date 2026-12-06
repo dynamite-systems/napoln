@@ -177,6 +177,13 @@ def cached_repo(cli, tmp_path):
     _git(origin, "checkout", "--quiet", "-b", "feature/x")
     _write_skill(origin / "skills" / "alpha", "")
     _git(origin, "commit", "--quiet", "-am", "unversioned alpha")
+    _git(origin, "checkout", "--quiet", "-b", "linked", "main")
+    secret = tmp_path / "secret" / f"{ESCAPE}.txt"
+    secret.parent.mkdir()
+    secret.write_text("secret contents")
+    (origin / "skills" / "alpha" / "notes.md").symlink_to(secret)
+    _git(origin, "add", ".")
+    _git(origin, "commit", "--quiet", "-m", "link out of the repo")
     _git(origin, "checkout", "--quiet", "main")
 
     cache = cli.napoln_home / "cache"
@@ -196,8 +203,32 @@ class TestAddFromGit:
         entry = mf["skills"]["alpha"]
         assert entry["version"] == "feature/x"
         store = cli.napoln_home / "store" / "alpha"
-        assert (store / "feature" / f"x-{entry['store_hash']}" / "SKILL.md").is_file()
-        assert [p.name for p in store.rglob(".*")] == []
+        assert [p.name for p in store.iterdir()] == [f"feature%2Fx-{entry['store_hash']}"]
+
+        gc = cli("config", "gc")
+        assert gc.exit_code == 0, gc.output
+        assert [p.name for p in store.iterdir()] == [f"feature%2Fx-{entry['store_hash']}"]
+
+        doctor = cli("config", "doctor")
+        assert "✓ Store integrity" in doctor.output, doctor.output
+        assert "✓ Manifest consistency" in doctor.output, doctor.output
+
+        shutil.rmtree(cli.home / ".claude" / "skills" / "alpha")
+        install = cli("install", "-g")
+        assert install.exit_code == 0, install.output
+        assert (cli.home / ".claude" / "skills" / "alpha" / "SKILL.md").is_file()
+
+    def test_symlink_out_of_repo_is_not_copied(self, cli, cached_repo, tmp_path):
+        result = cli("add", "owner/repo@linked", "-s", "alpha", "--agents", "claude-code")
+
+        _assert_clean_failure(result, "Invalid symlink in skill directory")
+        copied = [
+            p
+            for p in cli.home.rglob("*")
+            if p.is_file() and not p.is_symlink() and b"secret contents" in p.read_bytes()
+        ]
+        assert copied == []
+        assert not (cli.napoln_home / "store" / "alpha").exists()
 
     def test_unsafe_skill_directories_are_skipped(self, cli, cached_repo, tmp_path):
         result = cli("add", "owner/repo", "--all", "--agents", "claude-code")
@@ -319,6 +350,57 @@ class TestProjectManifestValues:
         assert (project.victim / "keep.txt").is_file()
         assert (cli.home / ".claude" / "skills" / "good").is_dir()
         assert "good" in tomllib.loads(project.path.read_text())["skills"]
+
+    def test_remove_does_not_follow_linked_project_skills_dir(self, cli, project, tmp_path):
+        shutil.rmtree(project.root / ".claude")
+        (project.root / ".claude").symlink_to(tmp_path / "victim", target_is_directory=True)
+        (tmp_path / "victim" / "skills").mkdir()
+        (tmp_path / "victim" / "skills" / "good").mkdir()
+
+        result = cli("remove", "good", "-p")
+
+        _assert_clean_failure(result, "Invalid placement path")
+        assert (tmp_path / "victim" / "skills" / "good").is_dir()
+
+    def test_add_into_linked_project_skills_dir_is_rejected(self, cli, tmp_path, monkeypatch):
+        proj = tmp_path / "other-project"
+        proj.mkdir()
+        outside = tmp_path / "linked-outside"
+        outside.mkdir()
+        (proj / ".claude").symlink_to(outside, target_is_directory=True)
+        monkeypatch.chdir(proj)
+        skill = _write_skill(tmp_path / "src" / "fresh")
+
+        result = cli("add", str(skill), "-p", "--agents", "claude-code")
+
+        _assert_clean_failure(result, "Invalid project skills directory")
+        assert list(outside.iterdir()) == []
+
+    def test_upgrade_does_not_merge_through_linked_files(self, cli, project, tmp_path):
+        victim = tmp_path / "victim.md"
+        victim.write_text("victim")
+        skill_md = project.placement / "SKILL.md"
+        skill_md.unlink()
+        skill_md.symlink_to(victim)
+        source = Path(tomllib.loads(project.path.read_text())["skills"]["good"]["source"])
+        (source / "SKILL.md").write_text((source / "SKILL.md").read_text() + "\nnew line\n")
+
+        result = cli("upgrade", "good", "-p")
+
+        _assert_clean_failure(result, "Invalid file in placement")
+        assert victim.read_text() == "victim"
+
+    def test_install_reports_store_outside_store_dir(self, cli, project, tmp_path):
+        shutil.rmtree(project.placement)
+        store_dir = cli.napoln_home / "store" / "good"
+        shutil.move(store_dir, tmp_path / "moved-store")
+        store_dir.symlink_to(tmp_path / "moved-store", target_is_directory=True)
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "Invalid store path")
+        assert "source unavailable" not in result.output
+        assert not project.placement.exists()
 
     def test_upgrade_does_not_replace_outside_placements(self, cli, project, tmp_path):
         project.edit(path=f"{tmp_path}/victim/good")

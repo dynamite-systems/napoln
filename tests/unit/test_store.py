@@ -7,6 +7,7 @@ import pytest
 
 from napoln.core.store import (
     get_stored_skill,
+    iter_store_entries,
     list_stored_versions,
     store_skill,
     verify_store_entry,
@@ -245,19 +246,60 @@ class TestUnsafeStorePaths:
 
         assert list(outside.iterdir()) == []
 
-    def test_branch_version_with_slash_stays_in_store(self, skill_builder, store_home):
+    def test_branch_version_with_slash_is_one_entry(self, skill_builder, store_home):
         skill_dir = skill_builder("my-skill")
 
         store_path, content_hash = store_skill(skill_dir, "my-skill", "feature/x", store_home)
 
         skill_store = store_home / "store" / "my-skill"
-        assert store_path == skill_store / "feature" / f"x-{content_hash}"
+        assert store_path == skill_store / f"feature%2Fx-{content_hash}"
         assert (store_path / "SKILL.md").is_file()
-        assert [p.name for p in skill_store.rglob(".*")] == []
+        assert [p.name for p in skill_store.iterdir()] == [store_path.name]
         assert get_stored_skill("my-skill", "feature/x", content_hash, store_home) == store_path
+        assert [v[0] for v in list_stored_versions("my-skill", store_home)] == ["feature/x"]
+        assert iter_store_entries(store_home) == [store_path]
+        assert verify_store_entry(store_path)
+
+    def test_branch_version_cannot_nest_inside_another_entry(self, skill_builder, store_home):
+        first, content_hash = store_skill(
+            skill_builder("my-skill"), "my-skill", "1.0.0", store_home
+        )
+
+        nested, _ = store_skill(
+            skill_builder("my-skill", body="# other"),
+            "my-skill",
+            f"1.0.0-{content_hash}/x",
+            store_home,
+        )
+
+        assert nested.parent == first.parent
+        assert sorted(p.name for p in first.iterdir()) == ["SKILL.md"]
+
+    def test_finds_entry_from_older_nested_layout(self, skill_builder, store_home):
+        skill_dir = skill_builder("my-skill")
+        _, content_hash = store_skill(skill_dir, "my-skill", "1.0.0", store_home)
+        legacy = store_home / "store" / "my-skill" / "feature" / f"x-{content_hash}"
+        legacy.mkdir(parents=True)
+        (legacy / "SKILL.md").write_text("old")
+
+        assert get_stored_skill("my-skill", "feature/x", content_hash, store_home) == legacy
 
     def test_namespaced_install_id_is_accepted(self, skill_builder, store_home):
         store_path, _ = store_skill(
             skill_builder("my-skill"), "owner.repo:my-skill", "1.0.0", store_home
         )
         assert store_path.parent.name == "owner.repo:my-skill"
+
+
+class TestIterStoreEntries:
+    def test_skips_symlinks_and_non_entries(self, skill_builder, store_home, tmp_path):
+        entry, _ = store_skill(skill_builder("my-skill"), "my-skill", "1.0.0", store_home)
+        store = store_home / "store"
+        outside = tmp_path / "outside"
+        (outside / "1.0.0-abc1234").mkdir(parents=True)
+        (store / "linked").symlink_to(outside, target_is_directory=True)
+        (store / "my-skill" / "1.0.0-fffffff").symlink_to(outside, target_is_directory=True)
+        (store / "my-skill" / "feature").mkdir()
+        (store / "my-skill" / ".1.0.0-abc1234.tmp").mkdir()
+
+        assert iter_store_entries(store_home) == [entry]

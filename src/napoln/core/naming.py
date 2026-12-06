@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from napoln.core.manifest import Manifest, SkillEntry
 from napoln.core.resolver import ResolvedSource, SourceType, parse_source
-from napoln.errors import ResolverError
+from napoln.core.safepath import ensure_within
+from napoln.errors import ResolverError, UnsafePathError
 
 _UNSAFE_NAMESPACE_CHARS = re.compile(r"[^A-Za-z0-9._+-]")
 
@@ -47,7 +49,9 @@ def resolve_install_id(
          under some id, and its recorded path no longer holds a skill in the
          checkout → it moved within the repo; reuse that id and entry.
       3. The upstream name is taken by a different source → namespace the install
-         id and report the conflicting source via `collision_with`.
+         id and report the conflicting source via `collision_with`. If that
+         namespaced id is also taken, a short hash of the source is added to
+         the namespace.
       4. None of the above → install id equals `upstream_name`.
     """
     for install_id, entry in manifest.skills.items():
@@ -60,7 +64,12 @@ def resolve_install_id(
 
     conflict = manifest.skills.get(upstream_name)
     if conflict is not None and conflict.source != resolved.source_id:
-        return InstallIdResolution(namespace_for(resolved, upstream_name), None, conflict.source)
+        install_id = namespace_for(resolved, upstream_name)
+        if install_id in manifest.skills:
+            namespace, _, name = install_id.rpartition(":")
+            digest = hashlib.sha256(resolved.source_id.encode("utf-8", "replace")).hexdigest()
+            install_id = f"{namespace}-{digest[:7]}:{name}"
+        return InstallIdResolution(install_id, None, conflict.source)
 
     return InstallIdResolution(upstream_name, None, None)
 
@@ -89,7 +98,13 @@ def _moved_within_repo(source: str, resolved: ResolvedSource) -> bool:
     old_path = (
         source.removeprefix(repo_id).strip("/") if source.startswith(repo_id) else parsed.path
     )
-    return not (checkout / old_path / "SKILL.md").is_file()
+    try:
+        old_skill = ensure_within(
+            checkout, checkout / old_path, "recorded skill path", allow_root=True
+        )
+    except UnsafePathError:
+        return False
+    return not (old_skill / "SKILL.md").is_file()
 
 
 def namespace_for(resolved: ResolvedSource, skill_name: str) -> str:

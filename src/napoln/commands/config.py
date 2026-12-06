@@ -136,20 +136,16 @@ def run_config_doctor(
     store_dir = napoln_home / "store"
     if store_dir.exists():
         corrupt = 0
-        for skill_dir in sorted(store_dir.iterdir()):
-            if not skill_dir.is_dir():
-                continue
-            for version_dir in sorted(skill_dir.iterdir()):
-                if version_dir.is_dir() and not version_dir.name.startswith("."):
-                    if not store.verify_store_entry(version_dir):
-                        corrupt += 1
-                        issues.append(
-                            {
-                                "check": "store_integrity",
-                                "path": str(version_dir),
-                                "message": "Hash mismatch — possible corruption",
-                            }
-                        )
+        for version_dir in store.iter_store_entries(napoln_home):
+            if not store.verify_store_entry(version_dir):
+                corrupt += 1
+                issues.append(
+                    {
+                        "check": "store_integrity",
+                        "path": str(version_dir),
+                        "message": "Hash mismatch — possible corruption",
+                    }
+                )
         if corrupt == 0:
             output.success("Store integrity (hash verification)")
             checks_passed += 1
@@ -171,7 +167,12 @@ def run_config_doctor(
     for name, entry in mf.skills.items():
         if name not in placements:
             continue
-        sp = store.get_stored_skill(name, entry.version, entry.store_hash, napoln_home)
+        try:
+            sp = store.get_stored_skill(name, entry.version, entry.store_hash, napoln_home)
+        except UnsafePathError as e:
+            output.error(str(e), cause=e.cause, fix=e.fix)
+            issues.append({"check": "unsafe_entry", "skill": name, "message": str(e)})
+            continue
         if sp is None:
             missing_store += 1
             issues.append(
@@ -266,14 +267,14 @@ def run_config_gc(dry_run: bool = False) -> int:
     global_manifest_path = manifest.get_manifest_path(napoln_home)
     global_mf = manifest.read_manifest(global_manifest_path)
     for name, entry in global_mf.skills.items():
-        referenced.add(f"{name}/{entry.version}-{entry.store_hash}")
+        referenced.add(f"{name}/{store.entry_dir_name(entry.version, entry.store_hash)}")
 
     # Also check project manifest if present
     project_path = Path.cwd() / NAPOLN_DIR / "manifest.toml"
     if project_path.exists():
         project_mf = manifest.read_manifest(project_path)
         for name, entry in project_mf.skills.items():
-            referenced.add(f"{name}/{entry.version}-{entry.store_hash}")
+            referenced.add(f"{name}/{store.entry_dir_name(entry.version, entry.store_hash)}")
 
     store_dir = napoln_home / "store"
     if not store_dir.exists():
@@ -284,25 +285,21 @@ def run_config_gc(dry_run: bool = False) -> int:
         output.dry_run_header()
 
     removed = 0
-    for skill_dir in sorted(store_dir.iterdir()):
-        if not skill_dir.is_dir():
-            continue
-        for version_dir in sorted(skill_dir.iterdir()):
-            if not version_dir.is_dir() or version_dir.name.startswith("."):
-                continue
+    for version_dir in store.iter_store_entries(napoln_home):
+        key = f"{version_dir.parent.name}/{version_dir.name}"
+        if key not in referenced:
+            if dry_run:
+                output.would(f"remove store entry: {key}")
+            else:
+                shutil.rmtree(version_dir)
+                output.success(f"Removed: {key}")
+            removed += 1
 
-            key = f"{skill_dir.name}/{version_dir.name}"
-            if key not in referenced:
-                if dry_run:
-                    output.would(f"remove store entry: {key}")
-                else:
-                    shutil.rmtree(version_dir)
-                    output.success(f"Removed: {key}")
-                removed += 1
-
-        # Clean up empty skill directories
-        if not dry_run and skill_dir.exists() and not list(skill_dir.iterdir()):
-            skill_dir.rmdir()
+    # Clean up empty skill directories
+    if not dry_run:
+        for skill_dir in sorted(store_dir.iterdir()):
+            if not skill_dir.is_symlink() and skill_dir.is_dir() and not any(skill_dir.iterdir()):
+                skill_dir.rmdir()
 
     if removed == 0:
         output.info("No unreferenced store entries.")

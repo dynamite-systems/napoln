@@ -20,7 +20,7 @@ from napoln.core.resolver import (
     resolve_git,
     resolve_local,
 )
-from napoln.core.safepath import check_install_id, check_ref
+from napoln.core.safepath import check_install_id, check_ref, check_tree
 from napoln.errors import (
     ManifestError,
     MultipleSkillsError,
@@ -133,7 +133,11 @@ def run_add(
         output.dry_run_header()
 
     # Install bootstrap skill on first run
-    _install_bootstrap_skill(napoln_home, home, agent_configs, scope, project_root, dry_run)
+    try:
+        _install_bootstrap_skill(napoln_home, home, agent_configs, scope, project_root, dry_run)
+    except UnsafePathError as e:
+        output.error(str(e), cause=e.cause, fix=e.fix)
+        return 1
 
     # Load manifest once
     manifest_path: Path = manifest.get_manifest_path(napoln_home, scope, project_root)
@@ -373,6 +377,12 @@ def _pick_from_multi_skill_repo(
 
     if err.notice:
         output.info(err.notice)
+    try:
+        for skill_dir in err.skill_dirs:
+            check_tree(err.repo_dir, skill_dir)
+    except UnsafePathError as e:
+        output.error(str(e), cause=e.cause, fix=e.fix)
+        return None
     output.info(f"Found {len(err.skill_dirs)} skills in {source}")
 
     # Collect sources already recorded in any reachable manifest so we can

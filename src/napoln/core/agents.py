@@ -10,7 +10,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from napoln.core.safepath import check_child_path, check_install_id
+from napoln.core.safepath import check_child_path, check_install_id, ensure_within
 from napoln.errors import UnsafePathError
 
 
@@ -32,8 +32,16 @@ class AgentConfig:
     def skills_dir(
         self, home: Path, scope: str = "global", project_root: Path | None = None
     ) -> Path:
+        """Return the agent's skills directory for a scope.
+
+        Raises:
+            UnsafePathError: For project scope, if the directory resolves
+                outside the project, for example through a committed symlink.
+        """
         if scope == "project" and project_root:
-            return self.project_path(project_root)
+            return ensure_within(
+                project_root, self.project_path(project_root), "project skills directory"
+            )
         return self.global_path(home)
 
     def skill_path(
@@ -263,8 +271,15 @@ def check_placement_path(
         expanded = Path(path).expanduser()
     except (RuntimeError, ValueError) as e:
         raise UnsafePathError(f"Invalid {what} {path!r}", cause=str(e)) from e
-    roots = list(dict.fromkeys(a.skills_dir(home, scope, project_root) for a in AGENTS.values()))
     fix = "Fix or remove this skill's entry in the manifest."
+    roots: list[Path] = []
+    for agent in AGENTS.values():
+        try:
+            root = agent.skills_dir(home, scope, project_root)
+        except UnsafePathError:
+            continue
+        if root not in roots:
+            roots.append(root)
     return check_child_path(expanded, roots, install_id, what, fix)
 
 

@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from napoln.core.home import NAPOLN_DIR
+from napoln.core.safepath import ensure_within
 
 
 def has_git() -> bool:
@@ -136,6 +137,10 @@ def merge_skill(
 
     Returns:
         Tuple of (updated_files, conflicted_files).
+
+    Raises:
+        UnsafePathError: If any file in the working copy resolves outside it,
+            for example through a symlink. Nothing is changed in that case.
     """
     updated_files: list[str] = []
     conflicted_files: list[str] = []
@@ -147,6 +152,9 @@ def merge_skill(
             for f in d.rglob("*"):
                 if f.is_file() and f.name != NAPOLN_DIR:
                     all_files.add(str(f.relative_to(d)))
+
+    for rel_path in all_files:
+        ensure_within(working_copy, working_copy / rel_path, "file in placement")
 
     for rel_path in sorted(all_files):
         ours = working_copy / rel_path
