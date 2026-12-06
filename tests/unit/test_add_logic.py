@@ -108,12 +108,15 @@ class TestInstallSingleSkillFailures:
 
 
 class TestPickFromMultiSkillRepo:
+    @pytest.mark.parametrize(
+        "content", ["[invalid toml", "skills = []"], ids=["invalid-toml", "wrong-shape"]
+    )
     def test_unreadable_manifest_does_not_block_picker(
-        self, tmp_path, napoln_home, skill_builder, monkeypatch
+        self, tmp_path, napoln_home, skill_builder, monkeypatch, content
     ):
         """A corrupt manifest only loses the 'installed' markers; the picker still runs."""
         monkeypatch.chdir(tmp_path)
-        (napoln_home / "manifest.toml").write_text("[invalid toml")
+        (napoln_home / "manifest.toml").write_text(content)
         skill_dir = skill_builder("alpha")
         offered = []
         monkeypatch.setattr(

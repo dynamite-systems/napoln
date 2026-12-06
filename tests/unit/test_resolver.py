@@ -489,8 +489,21 @@ class TestFrontmatterExtractionFallbacks:
             b"---\nversion: 2024-13-01\ndescription: x\n---\n# Hi",
             b"---\nversion: !!int abc\ndescription: x\n---\n# Hi",
             b"---\nversion: 1.0.0\ndescription: \xff\xfe\n---\n# Hi",
+            b"---\nversion: !!bool maybe\ndescription: x\n---\n# Hi",
+            b"---\nversion: !!float\ndescription: x\n---\n# Hi",
+            b"---\nversion: !!timestamp abc\ndescription: x\n---\n# Hi",
+            b"---\nversion: " + b"[" * 5000 + b"\n---\n# Hi",
         ],
-        ids=["yaml-syntax", "invalid-date", "invalid-tagged-int", "invalid-utf8"],
+        ids=[
+            "yaml-syntax",
+            "invalid-date",
+            "invalid-tagged-int",
+            "invalid-utf8",
+            "invalid-tagged-bool",
+            "empty-tagged-float",
+            "invalid-tagged-timestamp",
+            "deeply-nested",
+        ],
     )
     def test_malformed_frontmatter(self, tmp_path, content):
         (tmp_path / "SKILL.md").write_bytes(content)

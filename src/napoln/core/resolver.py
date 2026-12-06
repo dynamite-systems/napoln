@@ -612,53 +612,50 @@ def _find_skill_in_repo(repo_dir: Path, subpath: str) -> Path:
     )
 
 
+def _read_frontmatter(skill_dir: Path) -> dict | None:
+    """Return the parsed SKILL.md frontmatter, or None if it is missing or malformed.
+
+    For malformed input, ``yaml.safe_load`` raises ``ValueError``, ``KeyError``,
+    ``IndexError``, ``AttributeError`` or ``RecursionError`` as well as
+    ``yaml.YAMLError``, for example on invalid dates or tagged scalars such as
+    ``!!bool maybe``.
+    """
+    try:
+        content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    if not content.startswith("---"):
+        return None
+    end = content.find("---", 3)
+    if end == -1:
+        return None
+    try:
+        frontmatter = yaml.safe_load(content[3:end])
+    except (yaml.YAMLError, ValueError, LookupError, AttributeError, RecursionError):
+        return None
+    return frontmatter if isinstance(frontmatter, dict) else None
+
+
 def _extract_version(skill_dir: Path) -> str:
     """Extract version from SKILL.md frontmatter metadata."""
-    skill_md = skill_dir / "SKILL.md"
-    if not skill_md.exists():
+    frontmatter = _read_frontmatter(skill_dir)
+    if frontmatter is None:
         return DEFAULT_VERSION
-
-    try:
-        content = skill_md.read_text(encoding="utf-8")
-        if not content.startswith("---"):
-            return DEFAULT_VERSION
-        end = content.find("---", 3)
-        if end == -1:
-            return DEFAULT_VERSION
-        frontmatter = yaml.safe_load(content[3:end])
-        if isinstance(frontmatter, dict):
-            # Check metadata.version first, then version
-            metadata = frontmatter.get("metadata", {})
-            if isinstance(metadata, dict) and "version" in metadata:
-                return str(metadata["version"])
-            if "version" in frontmatter:
-                return str(frontmatter["version"])
-    except (OSError, ValueError, yaml.YAMLError):
-        pass
-
+    # Check metadata.version first, then version
+    metadata = frontmatter.get("metadata", {})
+    if isinstance(metadata, dict) and "version" in metadata:
+        return str(metadata["version"])
+    if "version" in frontmatter:
+        return str(frontmatter["version"])
     return DEFAULT_VERSION
 
 
 def extract_description(skill_dir: Path) -> str:
     """Extract description from SKILL.md frontmatter."""
-    skill_md = skill_dir / "SKILL.md"
-    if not skill_md.exists():
+    frontmatter = _read_frontmatter(skill_dir)
+    if frontmatter is None:
         return ""
-
-    try:
-        content = skill_md.read_text(encoding="utf-8")
-        if not content.startswith("---"):
-            return ""
-        end = content.find("---", 3)
-        if end == -1:
-            return ""
-        frontmatter = yaml.safe_load(content[3:end])
-        if isinstance(frontmatter, dict):
-            return str(frontmatter.get("description", ""))
-    except (OSError, ValueError, yaml.YAMLError):
-        pass
-
-    return ""
+    return str(frontmatter.get("description", ""))
 
 
 def discover_skills_in_repo(repo_dir: Path) -> list[Path]:

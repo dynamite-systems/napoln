@@ -1,5 +1,6 @@
 """Tests for napoln.core.store — content-addressed store operations."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from napoln.core.store import (
     store_skill,
     verify_store_entry,
 )
+from napoln.errors import StoreError
 
 
 @pytest.fixture
@@ -72,6 +74,18 @@ class TestStoreSkill:
             store_skill(skill_dir, "my-skill", "1.0.0", store_home)
 
         assert list((store_home / "store" / "my-skill").iterdir()) == []
+
+    def test_non_utf8_file_name_raises_store_error(self, skill_builder, store_home):
+        skill_dir = skill_builder("my-skill")
+        try:
+            (skill_dir / os.fsdecode(b"bad\xff.txt")).write_text("x")
+        except OSError:
+            pytest.skip("filesystem rejects non-UTF-8 file names")
+
+        with pytest.raises(StoreError, match="not valid UTF-8"):
+            store_skill(skill_dir, "my-skill", "1.0.0", store_home)
+
+        assert not (store_home / "store" / "my-skill").exists()
 
     def test_excludes_napoln_file(self, skill_builder, store_home):
         """The .napoln provenance file is not stored."""

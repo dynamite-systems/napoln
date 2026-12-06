@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import tomllib
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -67,6 +68,17 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _table(value: object, path: Path, key: str) -> dict:
+    """Return value if it is a TOML table, otherwise raise ManifestError."""
+    if not isinstance(value, dict):
+        raise ManifestError(
+            f"Could not read manifest: {path}",
+            cause=f"`{key}` must be a table, not {type(value).__name__}",
+            fix="Check the file for syntax errors or run `napoln config doctor`.",
+        )
+    return value
+
+
 def read_manifest(path: Path) -> Manifest:
     """Read a manifest file.
 
@@ -84,7 +96,7 @@ def read_manifest(path: Path) -> Manifest:
 
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+    except (OSError, ValueError) as e:
         raise ManifestError(
             f"Could not read manifest: {path}",
             cause=str(e),
@@ -92,11 +104,16 @@ def read_manifest(path: Path) -> Manifest:
         ) from e
 
     manifest = Manifest()
-    manifest.schema_version = data.get("napoln", {}).get("schema", SCHEMA_VERSION)
+    manifest.schema_version = _table(data.get("napoln", {}), path, "napoln").get(
+        "schema", SCHEMA_VERSION
+    )
 
-    for name, skill_data in data.get("skills", {}).items():
+    for name, raw_skill in _table(data.get("skills", {}), path, "skills").items():
+        skill_data = _table(raw_skill, path, f"skills.{name}")
         agents = {}
-        for agent_id, agent_data in skill_data.get("agents", {}).items():
+        raw_agents = _table(skill_data.get("agents", {}), path, f"skills.{name}.agents")
+        for agent_id, raw_agent in raw_agents.items():
+            agent_data = _table(raw_agent, path, f"skills.{name}.agents.{agent_id}")
             agents[agent_id] = AgentPlacement(
                 path=agent_data.get("path", ""),
                 link_mode=agent_data.get("link_mode", "copy"),
@@ -158,7 +175,7 @@ def write_manifest(manifest: Manifest, path: Path) -> None:
         data["skills"][name] = skill_data
 
     serialized = tomli_w.dumps(data)
-    tmp_path = path.parent / f".{path.name}.tmp"
+    tmp_path = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
     try:
         tmp_path.write_text(serialized, encoding="utf-8")
         os.replace(tmp_path, path)

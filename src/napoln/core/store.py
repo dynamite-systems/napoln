@@ -41,7 +41,14 @@ def store_skill(
         Tuple of (store_path, hash_prefix).
     """
     store = get_store_dir(napoln_home)
-    content_hash = hash_skill(skill_dir)
+    try:
+        content_hash = hash_skill(skill_dir)
+    except UnicodeEncodeError as e:
+        raise StoreError(
+            f"Cannot store {skill_name}: a file name is not valid UTF-8",
+            cause=str(e),
+            fix="Rename the file so its name is valid UTF-8.",
+        ) from e
     version_dir_name = f"{version}-{content_hash}"
     store_path = store / skill_name / version_dir_name
 
