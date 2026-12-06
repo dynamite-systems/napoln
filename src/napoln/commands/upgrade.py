@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import cast
 
@@ -113,7 +114,9 @@ def _upgrade_skill(
                 result = resolve_git(parsed, cache_dir, installed_ref=entry.version)
             except SourcePathNotFoundError:
                 # The skill moved within its repo; look it up by name instead.
-                result = _rediscover_moved_skill(parsed, cache_dir, entry.name or skill_name)
+                result = _rediscover_moved_skill(
+                    parsed, cache_dir, entry.name or skill_name, entry.version, scope
+                )
                 source = result.source_id
             # resolve_git can return a list for multi-skill repos;
             # during upgrade the manifest source already has a path,
@@ -238,7 +241,11 @@ def _upgrade_skill(
 
 
 def _rediscover_moved_skill(
-    parsed: ParsedSource, cache_dir: Path, upstream_name: str
+    parsed: ParsedSource,
+    cache_dir: Path,
+    upstream_name: str,
+    installed_ref: str,
+    scope: str,
 ) -> ResolvedSource:
     """Find a skill by name anywhere in its repo after its recorded path vanished.
 
@@ -246,21 +253,29 @@ def _rediscover_moved_skill(
     """
     recorded_path = parsed.path
     repo_source = f"{parsed.host}/{parsed.owner}/{parsed.repo}"
+    flags = (" -p" if scope == "project" else "") + (
+        f" --version {shlex.quote(parsed.version)}" if parsed.version else ""
+    )
+    not_found = ResolverError(
+        f"Path '{recorded_path}' does not exist in the repository "
+        f"and no skill named '{upstream_name}' was found elsewhere in it",
+        fix=f"Check the repository, then re-add the skill:\n  napoln add {repo_source}/<path>{flags}",
+    )
     parsed.path = ""
     try:
-        result = resolve_git(parsed, cache_dir, skill_filter=upstream_name)
-    except ResolverError:
-        raise ResolverError(
-            f"Path '{recorded_path}' does not exist in the repository "
-            f"and no skill named '{upstream_name}' was found elsewhere in it",
-            fix=f"Check the repository, then re-add the skill:\n  napoln add {repo_source}/<path>",
+        result = resolve_git(
+            parsed, cache_dir, skill_filter=upstream_name, installed_ref=installed_ref
         )
+    except ResolverError:
+        raise not_found
     if isinstance(result, list):
         candidates = cast(list[ResolvedSource], result)
-        paths = "\n".join(f"  napoln add {r.source_id}" for r in candidates)
+        paths = "\n".join(f"  napoln add {shlex.quote(r.source_id)}{flags}" for r in candidates)
         raise ResolverError(
             f"Path '{recorded_path}' does not exist in the repository "
             f"and {len(candidates)} skills named '{upstream_name}' were found elsewhere in it",
             fix=f"Re-add the skill from the intended location:\n{paths}",
         )
+    if result.skill_dir.name != upstream_name:
+        raise not_found
     return result

@@ -17,7 +17,8 @@ class InstallIdResolution:
 
     `existing` is set when this exact source already has an entry in the manifest
     (under any id), or when a skill of the same upstream name from the same git
-    repo does (the skill moved within its repo). The caller can short-circuit
+    repo does and its recorded path no longer holds a skill (the skill moved
+    within its repo). The caller can short-circuit
     re-installs by checking `existing.source`, `existing.version` and
     `existing.store_hash`.
 
@@ -40,7 +41,8 @@ def resolve_install_id(
       1. This exact source is already recorded under some id → reuse that id,
          return its `existing` entry so the caller can detect a no-op re-install.
       2. A skill with the same upstream name from the same git repo is recorded
-         under some id → it moved within the repo; reuse that id and entry.
+         under some id, and its recorded path no longer holds a skill in the
+         checkout → it moved within the repo; reuse that id and entry.
       3. The upstream name is taken by a different source → namespace the install
          id and report the conflicting source via `collision_with`.
       4. None of the above → install id equals `upstream_name`.
@@ -50,7 +52,7 @@ def resolve_install_id(
             return InstallIdResolution(install_id, entry, None)
 
     for install_id, entry in manifest.skills.items():
-        if entry.name == upstream_name and _same_git_repo(entry.source, resolved):
+        if entry.name == upstream_name and _moved_within_repo(entry.source, resolved):
             return InstallIdResolution(install_id, entry, None)
 
     conflict = manifest.skills.get(upstream_name)
@@ -60,8 +62,9 @@ def resolve_install_id(
     return InstallIdResolution(upstream_name, None, None)
 
 
-def _same_git_repo(source: str, resolved: ResolvedSource) -> bool:
-    """Whether manifest `source` points into the same git repo as `resolved`."""
+def _moved_within_repo(source: str, resolved: ResolvedSource) -> bool:
+    """Whether manifest `source` is in the same git repo as `resolved` and its path
+    no longer holds a skill in the checkout `resolved` came from."""
     if resolved.source_type != SourceType.GIT or resolved.parsed is None:
         return False
     try:
@@ -70,11 +73,17 @@ def _same_git_repo(source: str, resolved: ResolvedSource) -> bool:
         return False
     if parsed.source_type != SourceType.GIT:
         return False
-    return (parsed.host, parsed.owner, parsed.repo) == (
+    if (parsed.host, parsed.owner, parsed.repo) != (
         resolved.parsed.host,
         resolved.parsed.owner,
         resolved.parsed.repo,
-    )
+    ):
+        return False
+    repo_id = f"{parsed.host}/{parsed.owner}/{parsed.repo}"
+    checkout = resolved.skill_dir
+    for _ in Path(resolved.source_id.removeprefix(repo_id).strip("/")).parts:
+        checkout = checkout.parent
+    return not (checkout / parsed.path / "SKILL.md").is_file()
 
 
 def namespace_for(resolved: ResolvedSource, skill_name: str) -> str:

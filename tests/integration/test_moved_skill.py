@@ -103,8 +103,43 @@ def test_upgrade_fails_with_hint_when_moved_skill_is_ambiguous(moved_repo, tmp_p
 
     assert result.exit_code == 1
     assert "skills/beta" in result.output
-    assert "napoln add" in result.output
+    assert f"napoln add github.com/{SOURCE}/other/beta --version main" in result.output
     assert _manifest(env)["skills"]["beta"]["source"] == f"github.com/{SOURCE}/skills/beta"
+
+
+def test_upgrade_does_not_swap_in_root_skill(moved_repo, tmp_path):
+    env = moved_repo
+    repo = tmp_path / "work" / "repo"
+    (repo / "SKILL.md").write_text("---\nname: root\ndescription: root skill\n---\nroot\n")
+    _git(repo, "add", "-A", env=env)
+    _git(repo, "commit", "-qm", "root skill", env=env)
+    _git(repo, "push", "-q", str(tmp_path / "work" / "repo.git"), "main", env=env)
+    assert _add(env).exit_code == 0
+
+    result = CliRunner().invoke(app, ["upgrade", "beta", "--version", "main"], env=env)
+
+    assert result.exit_code == 1
+    assert "no skill named 'beta'" in result.output
+    placed = Path(env["HOME"]) / ".agents" / "skills" / "beta" / "SKILL.md"
+    assert "v1" in placed.read_text()
+
+
+def test_add_all_keeps_same_named_skills_that_both_exist(moved_repo, tmp_path):
+    env = moved_repo
+    repo = tmp_path / "work" / "repo"
+    _skill(repo / "other" / "beta", "dup")
+    _git(repo, "add", "-A", env=env)
+    _git(repo, "commit", "-qm", "dup beta", env=env)
+    _git(repo, "push", "-q", str(tmp_path / "work" / "repo.git"), "main", env=env)
+
+    result = CliRunner().invoke(
+        app, ["add", SOURCE, "--all", "--version", "main", "--agents", "pi"], env=env
+    )
+
+    assert result.exit_code == 0, result.output
+    skills = _manifest(env)["skills"]
+    assert skills["beta"]["source"] == f"github.com/{SOURCE}/bundle/skills/beta"
+    assert skills["fixture-owner.fixture-repo:beta"]["source"] == f"github.com/{SOURCE}/other/beta"
 
 
 def test_readd_moved_skill_repoints_existing_entry(moved_repo):
