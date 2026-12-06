@@ -156,14 +156,15 @@ class TestMergeSkill:
 
     def test_repeated_merge_of_same_directory_is_clean(self, merge_dirs):
         """Merging the same working copy twice (shared placements) reports no conflicts."""
-        for name, script in (("base", "echo v1\n"), ("working", "echo v1\n"), ("new", "echo v2\n")):
+        for name, version in (("base", "v1"), ("working", "v1"), ("new", "v2")):
+            (merge_dirs[name] / "SKILL.md").write_text(f"# skill {version}\n")
             (merge_dirs[name] / "scripts").mkdir()
-            (merge_dirs[name] / "scripts" / "run.sh").write_text(script)
+            (merge_dirs[name] / "scripts" / "run.sh").write_text(f"echo {version}\n")
 
         first = merge_skill(merge_dirs["working"], merge_dirs["base"], merge_dirs["new"])
         second = merge_skill(merge_dirs["working"], merge_dirs["base"], merge_dirs["new"])
 
-        assert first == (["scripts/run.sh"], [])
+        assert first == (["SKILL.md", "scripts/run.sh"], [])
         assert second == ([], [])
 
     def test_non_markdown_both_changed_differently_conflicts(self, merge_dirs):
