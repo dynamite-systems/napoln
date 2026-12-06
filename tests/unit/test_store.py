@@ -294,14 +294,22 @@ class TestUnsafeStorePaths:
 
         assert (legacy / "SKILL.md").is_file()
 
-    def test_version_too_long_once_encoded_is_rejected(self, skill_builder, store_home):
+    def test_version_too_long_once_encoded_is_rejected(self, skill_builder, tmp_path):
+        napoln_home = tmp_path / "fresh-home"
         version = "a/" * 69 + "a"
 
         with pytest.raises(UnsafePathError, match="Invalid version") as exc:
-            store_skill(skill_builder("my-skill"), "my-skill", version, store_home)
+            store_skill(skill_builder("my-skill"), "my-skill", version, napoln_home)
 
         assert "longer than" in exc.value.cause
-        assert not (store_home / "store" / "my-skill").exists()
+        assert not napoln_home.exists()
+
+    def test_long_version_from_older_nested_layout_is_still_found(self, store_home):
+        version = "a/" * 61 + "a"
+        legacy = store_home / "store" / "my-skill" / f"{version}-abc1234"
+        legacy.mkdir(parents=True)
+
+        assert get_stored_skill("my-skill", version, "abc1234", store_home) == legacy
 
     def test_finds_entry_from_older_nested_layout(self, skill_builder, store_home):
         skill_dir = skill_builder("my-skill")

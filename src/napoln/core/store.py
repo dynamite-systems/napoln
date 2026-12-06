@@ -44,14 +44,8 @@ def _entry_path(store: Path, skill_name: str, version: str, content_hash: str) -
     check_install_id(skill_name)
     check_ref(version, "version")
     check_hash(content_hash)
-    name = entry_dir_name(version, content_hash)
-    if len(name) > _MAX_ENTRY_NAME_LENGTH:
-        raise UnsafePathError(
-            f"Invalid version {version!r}",
-            cause=f"its store directory name is longer than {_MAX_ENTRY_NAME_LENGTH} characters",
-            fix="Use a shorter version or branch name.",
-        )
-    return ensure_within(store, store / skill_name / name, "store path")
+    path = store / skill_name / entry_dir_name(version, content_hash)
+    return ensure_within(store, path, "store path")
 
 
 def _hash_skill(skill_dir: Path, skill_name: str) -> str:
@@ -95,9 +89,15 @@ def store_skill(
         StoreError: If an existing entry is corrupt or a file name is not valid UTF-8.
         UnsafePathError: If the name or version is not safe to use in a path.
     """
-    store = get_store_dir(napoln_home)
     content_hash = _hash_skill(skill_dir, skill_name)
-    store_path = _entry_path(store, skill_name, version, content_hash)
+    store_path = _entry_path(napoln_home / "store", skill_name, version, content_hash)
+    if len(store_path.name) > _MAX_ENTRY_NAME_LENGTH:
+        raise UnsafePathError(
+            f"Invalid version {version!r}",
+            cause=f"its store directory name is longer than {_MAX_ENTRY_NAME_LENGTH} characters",
+            fix="Use a shorter version or branch name.",
+        )
+    get_store_dir(napoln_home)
 
     if store_path.exists():
         # Already stored — verify integrity
@@ -151,7 +151,7 @@ def get_stored_skill(
     """
     store = get_store_dir(napoln_home)
     store_path = _entry_path(store, skill_name, version, content_hash)
-    if store_path.exists():
+    if len(store_path.name) <= _MAX_ENTRY_NAME_LENGTH and store_path.exists():
         return store_path
     if "/" in version:
         legacy = store / skill_name / f"{version}-{content_hash}"
