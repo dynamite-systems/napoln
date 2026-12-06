@@ -580,6 +580,39 @@ class TestProjectLocalSources:
         assert not (project.root / ".agents" / "skills" / "good").exists()
         assert _copied_secret(project.root) == []
 
+    def test_upgrade_never_reads_bundled_from_the_project(self, cli, project, outside_source):
+        (project.root / "bundled").symlink_to(outside_source, target_is_directory=True)
+        project.edit(source="bundled")
+
+        result = cli("upgrade", "good", "-p", "--force")
+
+        assert result.exit_code == 0, result.output
+        assert "unsupported source type" in result.output
+        assert _copied_secret(project.placement) == []
+        assert _copied_secret(cli.napoln_home) == []
+
+    def test_enable_checks_existing_placements(self, cli, project, tmp_path, monkeypatch):
+        project.edit(path=f"{tmp_path}/elsewhere/.claude/skills/good")
+        monkeypatch.setattr("napoln.commands.enable.pick_skills", lambda choices: choices)
+
+        result = cli("enable", "pi", "-p")
+
+        _assert_clean_failure(result, "absolute path outside the project")
+        assert not (project.root / ".agents" / "skills" / "good").exists()
+
+    def test_project_commands_refuse_the_global_manifest(self, cli, tmp_path, monkeypatch):
+        skill = _write_skill(tmp_path / "src" / "good")
+        assert cli("add", str(skill), "--agents", "claude-code").exit_code == 0
+        global_manifest = cli.napoln_home / "manifest.toml"
+        before = global_manifest.read_text()
+        monkeypatch.chdir(cli.home)
+
+        for args in (["add", str(skill), "-p"], ["remove", "good", "-p"], ["upgrade", "-p"]):
+            result = cli(*args, "--agents", "claude-code") if args[0] != "upgrade" else cli(*args)
+            _assert_clean_failure(result, "The project manifest here is napoln's global manifest")
+
+        assert global_manifest.read_text() == before
+
     def test_global_local_source_outside_any_project_still_works(self, cli, outside_source):
         result = cli("add", str(outside_source), "--agents", "claude-code")
         assert result.exit_code == 0, result.output
@@ -647,6 +680,13 @@ class TestProjectManifestPaths:
         result = cli("remove", "napoln-manage", "-p")
         assert result.exit_code == 0, result.output
         assert tomllib.loads(project.path.read_text())["skills"]["good"]["source"] == "./src/good"
+
+    def test_remove_from_source_matches_absolute_path(self, cli, project):
+        result = cli("remove", "--from-source", str(project.root / "src" / "good"), "-p")
+
+        assert result.exit_code == 0, result.output
+        assert "good" not in tomllib.loads(project.path.read_text())["skills"]
+        assert not project.placement.exists()
 
     def test_old_absolute_manifest_inside_project_still_works(self, cli, project):
         shutil.rmtree(project.placement)

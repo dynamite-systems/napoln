@@ -112,6 +112,17 @@ class TestParseSource:
         assert parsed.repo == "repo"
 
 
+class TestParseSourceBase:
+    def test_relative_local_path_uses_base(self, tmp_path):
+        (tmp_path / "skills" / "x").mkdir(parents=True)
+
+        assert parse_source("./skills/x", tmp_path).local_path == tmp_path / "skills" / "x"
+        assert parse_source("skills/x", tmp_path).local_path == tmp_path / "skills" / "x"
+
+    def test_absolute_local_path_ignores_base(self, tmp_path):
+        assert parse_source(str(tmp_path), tmp_path / "elsewhere").local_path == tmp_path
+
+
 class TestNormalizeSourceForMatch:
     """Source normalization for --from-source matching."""
 
@@ -242,6 +253,13 @@ class TestCheckProjectSource:
             check_project_source("good", source.format(tmp=tmp_path), project)
         assert str(tmp_path / "outside") in str(exc.value)
         assert "--allow-outside-local-sources" in exc.value.fix
+
+    def test_relative_source_is_relative_to_project_root(self, project, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path / "outside")
+
+        assert check_project_source("good", "./skills/good", project) is None
+        with pytest.raises(UnsafePathError, match="outside the project"):
+            check_project_source("good", "../outside", project)
 
     def test_allow_outside_returns_the_path(self, project, tmp_path):
         outside = check_project_source("good", str(tmp_path / "outside"), project, True)

@@ -104,7 +104,7 @@ class ParsedSource:
     local_path: Path | None = None  # for local sources
 
 
-def parse_source(source: str) -> ParsedSource:
+def parse_source(source: str, base: Path | None = None) -> ParsedSource:
     """Parse a source identifier into its components.
 
     Handles:
@@ -116,6 +116,8 @@ def parse_source(source: str) -> ParsedSource:
 
     Args:
         source: Source identifier string.
+        base: Directory that relative local paths are relative to. Defaults
+            to the current directory.
 
     Returns:
         ParsedSource with parsed components.
@@ -123,7 +125,7 @@ def parse_source(source: str) -> ParsedSource:
     # Local path
     if source.startswith(("./", "../", "/")):
         try:
-            local_path = Path(source).resolve()
+            local_path = (base / source if base else Path(source)).resolve()
         except RuntimeError as e:
             raise ResolverError(
                 f"Could not resolve local path: {source}",
@@ -142,7 +144,7 @@ def parse_source(source: str) -> ParsedSource:
         )
 
     # Check if it looks like a Windows path or just a directory name
-    local_path = Path(source)
+    local_path = base / source if base else Path(source)
     if local_path.exists() and local_path.is_dir():
         return ParsedSource(
             source_type=SourceType.LOCAL,
@@ -267,7 +269,8 @@ def check_project_source(
     A project manifest is committed to the project's repository, so a local
     source in it could name any directory on the machine. The source, and
     everything under it, must resolve inside project_root after following
-    symlinks. Other source types are left to their own checks.
+    symlinks. Relative paths are relative to project_root. Other source
+    types are left to their own checks.
 
     Returns:
         None if the source is not a local path or stays inside the project.
@@ -280,7 +283,7 @@ def check_project_source(
     if source == "bundled":
         return None
     try:
-        parsed = parse_source(source)
+        parsed = parse_source(source, project_root)
     except ResolverError:
         return None
     except (OSError, ValueError) as e:
@@ -860,10 +863,12 @@ def resolve_and_store(
     skill_name: str,
     napoln_home: Path,
     version_constraint: str | None = None,
+    base: Path | None = None,
 ) -> tuple[Path, str]:
     """Resolve a source and store the skill. Returns (store_path, content_hash).
 
     Handles local paths, git sources, and the special "bundled" source.
+    Relative local paths are relative to base, or the current directory.
     Raises ResolverError, StoreError, or UnsafePathError on failure.
     """
     check_install_id(skill_name)
@@ -873,7 +878,7 @@ def resolve_and_store(
             raise ResolverError(f"Bundled skill '{skill_name}' not found")
         return store_skill(skill_dir, skill_name, version_constraint or "0.1.0", napoln_home)
 
-    parsed = parse_source(source)
+    parsed = parse_source(source, base)
 
     resolved: ResolvedSource
     if parsed.source_type == SourceType.LOCAL:
@@ -903,8 +908,11 @@ def ensure_stored(
     store_hash: str,
     source: str,
     napoln_home: Path,
+    base: Path | None = None,
 ) -> Path:
     """Return the store path for a skill, re-fetching from source if missing.
+
+    Relative local sources are relative to base, or the current directory.
 
     Raises ResolverError or StoreError if the skill can't be found or fetched,
     or UnsafePathError if the name, version, or hash is not safe to use in a path.
@@ -913,5 +921,7 @@ def ensure_stored(
     if store_path is not None:
         return store_path
 
-    store_path, _ = resolve_and_store(source, skill_name, napoln_home, version_constraint=version)
+    store_path, _ = resolve_and_store(
+        source, skill_name, napoln_home, version_constraint=version, base=base
+    )
     return store_path

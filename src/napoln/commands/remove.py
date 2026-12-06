@@ -65,7 +65,8 @@ def run_remove(
     # Resolve --from-source to names and merge with explicit names
     from_source_names = []
     if from_source:
-        from_source_names = _resolve_from_source(from_source, mf)
+        query = manifest.source_record(from_source, scope, project_root)
+        from_source_names = _resolve_from_source(query, mf)
         if not from_source_names:
             output.info(f"No skills found from '{from_source}'.")
         # Merge with explicit names, avoid duplicates

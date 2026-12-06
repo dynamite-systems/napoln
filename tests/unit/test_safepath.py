@@ -297,6 +297,7 @@ class TestRelativeToRoot:
         path = tmp_path / "alias" / ".claude" / "skills" / "x"
 
         assert relative_to_root(path, real) == Path(".claude/skills/x")
+        assert relative_to_root(tmp_path / "alias", real) == Path(".")
 
 
 class TestFindOutside:

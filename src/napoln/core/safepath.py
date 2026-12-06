@@ -202,7 +202,7 @@ def relative_to_root(path: Path, root: Path) -> Path | None:
         return path.relative_to(root)
     try:
         resolved_root = root.resolve()
-        for ancestor in path.parents:
+        for ancestor in [path, *path.parents]:
             if ancestor.resolve() == resolved_root:
                 return path.relative_to(ancestor)
     except (OSError, RuntimeError, ValueError):

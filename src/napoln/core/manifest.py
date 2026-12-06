@@ -359,6 +359,24 @@ def check_entry(
     }
 
 
+def check_project_root(napoln_home: Path, project_root: Path) -> None:
+    """Check that a project's manifest is not napoln's global manifest.
+
+    With the default napoln home, running a project command from the home
+    directory would otherwise treat the global manifest as a project one.
+
+    Raises:
+        ManifestError: If both manifests are the same file.
+    """
+    project_manifest = get_manifest_path(napoln_home, "project", project_root)
+    if project_manifest.resolve() == get_manifest_path(napoln_home).resolve():
+        raise ManifestError(
+            f"The project manifest here is napoln's global manifest: {project_manifest}",
+            cause=f"{project_root} is the directory that holds napoln's home",
+            fix="Run the command from a project directory, or without -p.",
+        )
+
+
 def get_manifest_path(
     napoln_home: Path, scope: str = "global", project_root: Path | None = None
 ) -> Path:

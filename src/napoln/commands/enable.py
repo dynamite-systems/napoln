@@ -59,10 +59,12 @@ def _place_skill_for_agent(
     Returns:
         Link mode on success, None on failure.
     """
-    if scope == "project" and project_root is not None:
+    base = project_root if scope == "project" else None
+    if base is not None:
         try:
+            manifest.check_entry(skill_name, skill_entry, home, scope, base)
             outside = resolver.check_project_source(
-                skill_name, skill_entry.source, project_root, allow_outside_sources
+                skill_name, skill_entry.source, base, allow_outside_sources
             )
         except UnsafePathError as e:
             output.error(str(e), cause=e.cause, fix=e.fix)
@@ -78,6 +80,7 @@ def _place_skill_for_agent(
             skill_entry.store_hash,
             skill_entry.source,
             napoln_home,
+            base,
         )
     except (NapolnError, OSError) as e:
         output.error(f"Failed to retrieve '{skill_name}' from store: {e}")

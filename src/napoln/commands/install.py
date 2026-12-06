@@ -47,7 +47,12 @@ def _sync_manifest(
 
         try:
             store_path = resolver.ensure_stored(
-                skill_name, entry.version, entry.store_hash, entry.source, napoln_home
+                skill_name,
+                entry.version,
+                entry.store_hash,
+                entry.source,
+                napoln_home,
+                project_root if scope == "project" else None,
             )
         except UnsafePathError as e:
             output.error(str(e), cause=e.cause, fix=e.fix)

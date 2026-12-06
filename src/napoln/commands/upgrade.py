@@ -123,10 +123,14 @@ def _upgrade_skill(
     if outside is not None:
         output.warning(f"Using local source outside the project for '{skill_name}': {outside}")
 
+    if entry.source == "bundled":
+        output.info(f"Cannot upgrade '{skill_name}': unsupported source type.")
+        return 0
+
     source = entry.source
     # Resolve new version from source
     try:
-        parsed = parse_source(entry.source)
+        parsed = parse_source(entry.source, project_root if scope == "project" else None)
         if version_constraint:
             parsed.version = version_constraint
 
