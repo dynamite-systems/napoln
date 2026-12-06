@@ -139,6 +139,9 @@ class TestReadWriteManifest:
             b"[skills]\nalpha = 1\n",
             b"[skills.alpha]\nagents = []\n",
             b'[skills.alpha.agents]\nclaude-code = "x"\n',
+            b"[skills.alpha]\nsource = []\n",
+            b"[skills.alpha.agents.claude-code]\npath = []\n",
+            b"x = " + b"[" * 5000 + b"]" * 5000 + b"\n",
         ],
         ids=[
             "invalid-toml",
@@ -149,8 +152,12 @@ class TestReadWriteManifest:
             "skill-not-table",
             "agents-not-table",
             "agent-not-table",
+            "skill-field-wrong-type",
+            "agent-field-wrong-type",
+            "deeply-nested",
         ],
     )
+    @pytest.mark.usefixtures("default_int_digit_limit")
     def test_unreadable_manifest_raises_manifest_error(self, tmp_path, content):
         """Corrupt manifests surface as ManifestError, not a raw parser exception."""
         path = tmp_path / "manifest.toml"

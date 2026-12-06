@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import tomli_w
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from napoln.core.home import NAPOLN_DIR
 from napoln.errors import ManifestError
@@ -96,7 +96,7 @@ def read_manifest(path: Path) -> Manifest:
 
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError) as e:
         raise ManifestError(
             f"Could not read manifest: {path}",
             cause=str(e),
@@ -108,29 +108,38 @@ def read_manifest(path: Path) -> Manifest:
         "schema", SCHEMA_VERSION
     )
 
-    for name, raw_skill in _table(data.get("skills", {}), path, "skills").items():
-        skill_data = _table(raw_skill, path, f"skills.{name}")
-        agents = {}
-        raw_agents = _table(skill_data.get("agents", {}), path, f"skills.{name}.agents")
-        for agent_id, raw_agent in raw_agents.items():
-            agent_data = _table(raw_agent, path, f"skills.{name}.agents.{agent_id}")
-            agents[agent_id] = AgentPlacement(
-                path=agent_data.get("path", ""),
-                link_mode=agent_data.get("link_mode", "copy"),
-                scope=agent_data.get("scope", "global"),
-            )
+    try:
+        for name, raw_skill in _table(data.get("skills", {}), path, "skills").items():
+            skill_data = _table(raw_skill, path, f"skills.{name}")
+            agents = {}
+            raw_agents = _table(skill_data.get("agents", {}), path, f"skills.{name}.agents")
+            for agent_id, raw_agent in raw_agents.items():
+                agent_data = _table(raw_agent, path, f"skills.{name}.agents.{agent_id}")
+                agents[agent_id] = AgentPlacement(
+                    path=agent_data.get("path", ""),
+                    link_mode=agent_data.get("link_mode", "copy"),
+                    scope=agent_data.get("scope", "global"),
+                )
 
-        manifest.skills[name] = SkillEntry(
-            source=skill_data.get("source", ""),
-            version=skill_data.get("version", ""),
-            store_hash=skill_data.get("store_hash", ""),
-            installed=skill_data.get("installed", ""),
-            updated=skill_data.get("updated", ""),
-            # Back-fill upstream name from the dict key for manifests written
-            # before the `name` field existed. Correct for non-collision case.
-            name=skill_data.get("name", name),
-            agents=agents,
-        )
+            manifest.skills[name] = SkillEntry(
+                source=skill_data.get("source", ""),
+                version=skill_data.get("version", ""),
+                store_hash=skill_data.get("store_hash", ""),
+                installed=skill_data.get("installed", ""),
+                updated=skill_data.get("updated", ""),
+                # Back-fill upstream name from the dict key for manifests written
+                # before the `name` field existed. Correct for non-collision case.
+                name=skill_data.get("name", name),
+                agents=agents,
+            )
+    except ValidationError as e:
+        raise ManifestError(
+            f"Could not read manifest: {path}",
+            cause="; ".join(
+                f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in e.errors()
+            ),
+            fix="Check the file for syntax errors or run `napoln config doctor`.",
+        ) from e
 
     return manifest
 

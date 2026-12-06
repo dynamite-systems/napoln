@@ -142,7 +142,12 @@ def write_provenance(
     store_hash: str,
     link_mode: str,
 ) -> None:
-    """Write the napoln provenance file to a placement."""
+    """Write the napoln provenance file to a placement.
+
+    Raises:
+        PlacementError: If the provenance cannot be encoded, such as a source
+            path containing non-UTF-8 bytes.
+    """
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     provenance = (
         f'source = "{source}"\n'
@@ -152,7 +157,14 @@ def write_provenance(
         f'installed = "{now}"\n'
         f'napoln_version = "{__version__}"\n'
     )
-    (target_dir / NAPOLN_DIR).write_text(provenance)
+    try:
+        (target_dir / NAPOLN_DIR).write_text(provenance)
+    except UnicodeEncodeError as e:
+        raise PlacementError(
+            f"Cannot write provenance for {target_dir}",
+            cause=str(e),
+            fix="Install from a path whose name is valid UTF-8.",
+        ) from e
 
 
 def restore_placement(

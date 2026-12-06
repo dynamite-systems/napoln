@@ -493,6 +493,7 @@ class TestFrontmatterExtractionFallbacks:
             b"---\nversion: !!float\ndescription: x\n---\n# Hi",
             b"---\nversion: !!timestamp abc\ndescription: x\n---\n# Hi",
             b"---\nversion: " + b"[" * 5000 + b"\n---\n# Hi",
+            b"---\nversion: 0x" + b"f" * 4000 + b"\ndescription: 0x" + b"f" * 4000 + b"\n---\n",
         ],
         ids=[
             "yaml-syntax",
@@ -503,8 +504,10 @@ class TestFrontmatterExtractionFallbacks:
             "empty-tagged-float",
             "invalid-tagged-timestamp",
             "deeply-nested",
+            "oversized-hex-int",
         ],
     )
+    @pytest.mark.usefixtures("default_int_digit_limit")
     def test_malformed_frontmatter(self, tmp_path, content):
         (tmp_path / "SKILL.md").write_bytes(content)
 

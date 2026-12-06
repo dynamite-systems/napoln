@@ -21,6 +21,18 @@ def get_store_dir(napoln_home: Path) -> Path:
     return store
 
 
+def _hash_skill(skill_dir: Path, skill_name: str) -> str:
+    """Hash a skill directory, raising StoreError if a file name is not valid UTF-8."""
+    try:
+        return hash_skill(skill_dir)
+    except UnicodeEncodeError as e:
+        raise StoreError(
+            f"Cannot store {skill_name}: a file name is not valid UTF-8",
+            cause=str(e),
+            fix="Rename the file so its name is valid UTF-8.",
+        ) from e
+
+
 def store_skill(
     skill_dir: Path, skill_name: str, version: str, napoln_home: Path
 ) -> tuple[Path, str]:
@@ -39,22 +51,18 @@ def store_skill(
 
     Returns:
         Tuple of (store_path, hash_prefix).
+
+    Raises:
+        StoreError: If an existing entry is corrupt or a file name is not valid UTF-8.
     """
     store = get_store_dir(napoln_home)
-    try:
-        content_hash = hash_skill(skill_dir)
-    except UnicodeEncodeError as e:
-        raise StoreError(
-            f"Cannot store {skill_name}: a file name is not valid UTF-8",
-            cause=str(e),
-            fix="Rename the file so its name is valid UTF-8.",
-        ) from e
+    content_hash = _hash_skill(skill_dir, skill_name)
     version_dir_name = f"{version}-{content_hash}"
     store_path = store / skill_name / version_dir_name
 
     if store_path.exists():
         # Already stored — verify integrity
-        existing_hash = hash_skill(store_path)
+        existing_hash = _hash_skill(store_path, skill_name)
         if existing_hash != content_hash:
             raise StoreError(
                 f"Store corruption detected for {skill_name}/{version_dir_name}",

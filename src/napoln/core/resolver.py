@@ -636,6 +636,18 @@ def _read_frontmatter(skill_dir: Path) -> dict | None:
     return frontmatter if isinstance(frontmatter, dict) else None
 
 
+def _frontmatter_str(value: object, default: str) -> str:
+    """Return str(value), or default if it cannot be converted.
+
+    str() raises ValueError for integers past Python's digit limit, which a
+    hexadecimal YAML scalar can reach.
+    """
+    try:
+        return str(value)
+    except ValueError:
+        return default
+
+
 def _extract_version(skill_dir: Path) -> str:
     """Extract version from SKILL.md frontmatter metadata."""
     frontmatter = _read_frontmatter(skill_dir)
@@ -644,9 +656,9 @@ def _extract_version(skill_dir: Path) -> str:
     # Check metadata.version first, then version
     metadata = frontmatter.get("metadata", {})
     if isinstance(metadata, dict) and "version" in metadata:
-        return str(metadata["version"])
+        return _frontmatter_str(metadata["version"], DEFAULT_VERSION)
     if "version" in frontmatter:
-        return str(frontmatter["version"])
+        return _frontmatter_str(frontmatter["version"], DEFAULT_VERSION)
     return DEFAULT_VERSION
 
 
@@ -655,7 +667,7 @@ def extract_description(skill_dir: Path) -> str:
     frontmatter = _read_frontmatter(skill_dir)
     if frontmatter is None:
         return ""
-    return str(frontmatter.get("description", ""))
+    return _frontmatter_str(frontmatter.get("description", ""), "")
 
 
 def discover_skills_in_repo(repo_dir: Path) -> list[Path]:

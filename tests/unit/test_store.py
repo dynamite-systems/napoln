@@ -87,6 +87,19 @@ class TestStoreSkill:
 
         assert not (store_home / "store" / "my-skill").exists()
 
+    def test_non_utf8_file_name_in_existing_entry_raises_store_error(
+        self, skill_builder, store_home
+    ):
+        skill_dir = skill_builder("my-skill")
+        store_path, _ = store_skill(skill_dir, "my-skill", "1.0.0", store_home)
+        try:
+            (store_path / os.fsdecode(b"bad\xff.txt")).write_text("x")
+        except OSError:
+            pytest.skip("filesystem rejects non-UTF-8 file names")
+
+        with pytest.raises(StoreError, match="not valid UTF-8"):
+            store_skill(skill_dir, "my-skill", "1.0.0", store_home)
+
     def test_excludes_napoln_file(self, skill_builder, store_home):
         """The .napoln provenance file is not stored."""
         skill_dir = skill_builder("my-skill")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import os
 import tomllib
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 from reflink.error import ReflinkImpossibleError
 
 from napoln.core.linker import clone_file, place_skill, restore_placement, write_provenance
+from napoln.errors import PlacementError
 
 
 @pytest.fixture
@@ -195,3 +197,11 @@ class TestWriteProvenance:
 
         data = tomllib.loads((target / ".napoln").read_text())
         assert data["napoln_version"] == importlib.metadata.version("napoln")
+
+    def test_unencodable_source_raises_placement_error(self, tmp_path: Path) -> None:
+        """A source path with non-UTF-8 bytes is reported as a placement failure."""
+        target = tmp_path / "placement"
+        target.mkdir()
+
+        with pytest.raises(PlacementError, match="provenance"):
+            write_provenance(target, os.fsdecode(b"/skills/bad\xff/my-skill"), "1.0.0", "a", "copy")
