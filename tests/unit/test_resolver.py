@@ -12,6 +12,7 @@ from napoln.core.resolver import (
     _extract_version,
     _fetch_sentinel,
     _should_fetch,
+    check_project_source,
     extract_description,
     parse_source,
     resolve_local,
@@ -109,6 +110,17 @@ class TestParseSource:
         assert parsed.host == "github.com"
         assert parsed.owner == "owner"
         assert parsed.repo == "repo"
+
+
+class TestParseSourceBase:
+    def test_relative_local_path_uses_base(self, tmp_path):
+        (tmp_path / "skills" / "x").mkdir(parents=True)
+
+        assert parse_source("./skills/x", tmp_path).local_path == tmp_path / "skills" / "x"
+        assert parse_source("skills/x", tmp_path).local_path == tmp_path / "skills" / "x"
+
+    def test_absolute_local_path_ignores_base(self, tmp_path):
+        assert parse_source(str(tmp_path), tmp_path / "elsewhere").local_path == tmp_path
 
 
 class TestNormalizeSourceForMatch:
@@ -210,6 +222,79 @@ class TestResolveLocal:
 
         resolved = resolve_local(_local_parsed(skill_dir))
         assert resolved.version == "0.0.0"
+
+
+class TestCheckProjectSource:
+    """Local sources in a project manifest must stay inside the project."""
+
+    @pytest.fixture
+    def project(self, tmp_path, monkeypatch):
+        project = tmp_path / "project"
+        (project / "skills" / "good").mkdir(parents=True)
+        (project / "skills" / "good" / "SKILL.md").write_text("x")
+        (tmp_path / "outside").mkdir()
+        (tmp_path / "outside" / "secret.txt").write_text("secret")
+        monkeypatch.chdir(project)
+        return project
+
+    @pytest.mark.parametrize(
+        "source",
+        ["{project}/skills/good", "./skills/good", "github.com/owner/repo", "bundled"],
+        ids=["absolute-inside", "relative-inside", "git", "bundled"],
+    )
+    def test_accepts(self, project, source):
+        assert check_project_source("good", source.format(project=project), project) is None
+
+    @pytest.mark.parametrize(
+        "source", ["{tmp}/outside", "../outside"], ids=["absolute", "relative"]
+    )
+    def test_rejects_outside(self, project, tmp_path, source):
+        with pytest.raises(UnsafePathError, match="outside the project") as exc:
+            check_project_source("good", source.format(tmp=tmp_path), project)
+        assert str(tmp_path / "outside") in str(exc.value)
+        assert "--allow-outside-local-sources" in exc.value.fix
+
+    def test_relative_source_is_relative_to_project_root(self, project, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path / "outside")
+
+        assert check_project_source("good", "./skills/good", project) is None
+        with pytest.raises(UnsafePathError, match="outside the project"):
+            check_project_source("good", "../outside", project)
+
+    def test_allow_outside_returns_the_path(self, project, tmp_path):
+        outside = check_project_source("good", str(tmp_path / "outside"), project, True)
+
+        assert outside == tmp_path / "outside"
+
+    def test_rejects_source_linked_out_of_project(self, project, tmp_path):
+        (project / "skills" / "linked").symlink_to(tmp_path / "outside", target_is_directory=True)
+
+        with pytest.raises(UnsafePathError, match="is outside the project"):
+            check_project_source("linked", "./skills/linked", project)
+
+    def test_rejects_file_linked_out_of_project(self, project, tmp_path):
+        (project / "skills" / "good" / "notes.md").symlink_to(tmp_path / "outside" / "secret.txt")
+
+        with pytest.raises(UnsafePathError, match="links outside the project") as exc:
+            check_project_source("good", "./skills/good", project)
+        assert "notes.md" in str(exc.value)
+
+    def test_rejects_bare_name_linked_out_of_project(self, project, tmp_path):
+        (project / "linked").symlink_to(tmp_path / "missing", target_is_directory=True)
+
+        with pytest.raises(UnsafePathError, match="is outside the project") as exc:
+            check_project_source("good", "linked", project)
+        assert str(tmp_path / "missing") in str(exc.value)
+
+    @pytest.mark.parametrize("source", ["./loop", "loop"], ids=["explicit", "bare"])
+    def test_rejects_symlink_loop(self, project, source):
+        (project / "loop").symlink_to(project / "loop")
+
+        with pytest.raises(UnsafePathError, match="Cannot resolve local source"):
+            check_project_source("good", source, project)
+
+    def test_accepts_missing_source_inside_project(self, project):
+        assert check_project_source("good", "./skills/missing", project) is None
 
 
 class TestSkillVersionIsChecked:

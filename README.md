@@ -158,6 +158,8 @@ napoln install
 
 `napoln install` syncs both global and project manifests automatically.
 
+A project manifest can use a local path as a source only if it resolves inside the project. For a local source anywhere else, `napoln install` stops with an error that names the path. Pass `--allow-outside-local-sources` if you trust it.
+
 ## Documentation
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Architecture decisions and prior art analysis
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Development setup, testing, how to add commands and agents

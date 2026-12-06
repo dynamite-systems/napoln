@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from napoln.core.safepath import (
@@ -12,6 +14,8 @@ from napoln.core.safepath import (
     check_ref,
     check_tree,
     ensure_within,
+    find_outside,
+    relative_to_root,
 )
 from napoln.errors import UnsafePathError
 
@@ -276,3 +280,70 @@ class TestCheckTree:
 
         with pytest.raises(UnsafePathError):
             check_tree(repo, repo / "skills" / "beta")
+
+
+class TestRelativeToRoot:
+    def test_path_inside_root(self, tmp_path):
+        assert relative_to_root(tmp_path / "a" / "b", tmp_path) == Path("a/b")
+
+    def test_path_outside_root(self, tmp_path):
+        assert relative_to_root(tmp_path.parent / "other", tmp_path) is None
+
+    def test_root_named_through_a_symlink(self, tmp_path):
+        real = tmp_path / "real"
+        real.mkdir()
+        (tmp_path / "alias").symlink_to(real, target_is_directory=True)
+
+        path = tmp_path / "alias" / ".claude" / "skills" / "x"
+
+        assert relative_to_root(path, real) == Path(".claude/skills/x")
+        assert relative_to_root(tmp_path / "alias", real) == Path(".")
+
+
+class TestFindOutside:
+    @pytest.fixture
+    def root(self, tmp_path):
+        root = tmp_path / "root"
+        (root / "skill" / "sub").mkdir(parents=True)
+        (root / "skill" / "SKILL.md").write_text("x")
+        (tmp_path / "secret.txt").write_text("secret")
+        return root
+
+    def test_everything_inside(self, root):
+        (root / "skill" / "link.md").symlink_to(root / "skill" / "SKILL.md")
+
+        assert find_outside(root, root / "skill") is None
+
+    def test_top_outside(self, root, tmp_path):
+        assert find_outside(root, tmp_path) == tmp_path
+
+    def test_file_link_outside(self, root, tmp_path):
+        link = root / "skill" / "sub" / "key"
+        link.symlink_to(tmp_path / "secret.txt")
+
+        assert find_outside(root, root / "skill") == link
+
+    def test_link_reached_through_a_linked_directory(self, root, tmp_path):
+        (root / "other").mkdir()
+        (root / "other" / "key").symlink_to(tmp_path / "secret.txt")
+        (root / "skill" / "other").symlink_to(root / "other", target_is_directory=True)
+
+        assert find_outside(root, root / "skill") == root / "skill" / "other" / "key"
+
+    def test_symlink_cycle_ends(self, root):
+        (root / "skill" / "sub" / "loop").symlink_to(root / "skill", target_is_directory=True)
+
+        assert find_outside(root, root / "skill") is None
+
+    def test_self_referencing_link_is_refused(self, root):
+        loop = root / "skill" / "sub" / "loop"
+        loop.symlink_to(loop)
+
+        with pytest.raises(UnsafePathError, match="Cannot resolve local source") as exc:
+            find_outside(root, root / "skill")
+        assert str(loop) in str(exc.value)
+
+    def test_dangling_link_inside_is_allowed(self, root):
+        (root / "skill" / "gone").symlink_to(root / "missing")
+
+        assert find_outside(root, root / "skill") is None

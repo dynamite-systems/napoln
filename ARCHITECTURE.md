@@ -185,6 +185,8 @@ Following the mise model, napoln supports both global and project manifests:
 
 `napoln install` syncs both manifests automatically, similar to `mise install`.
 
+Placement paths in a project manifest are relative to the project root (`path = ".claude/skills/my-skill"`), and so are local sources inside the project (`source = "./skills/my-skill"`). The manifest then works wherever the project is checked out. Older project manifests stored absolute paths. napoln reads those as relative when they are inside the project and writes them back relative on the next change. An absolute placement path outside the project is refused.
+
 ### Skill Identity
 
 A skill has two names, and they diverge on collision:
@@ -204,6 +206,7 @@ Skill names, versions, git refs, store hashes, and placement paths can come from
 - Empty values, `.` and `..` segments, absolute paths, backslashes, and NUL or other control characters are rejected.
 - Store paths must resolve inside `~/.napoln/store/`. A placement path read from a manifest must be `<agent skills dir>/<install id>` for that manifest's scope, and must not be a symlink to somewhere else. For project scope the agent skills dir must itself resolve inside the project, so a project manifest can only place skills inside the project. Global skills dirs may be symlinks (for example into a dotfiles repo).
 - A skill from a git repo may contain file symlinks only if they resolve inside the cloned repo; symlinked directories inside a skill are rejected. Merges never write through a symlink that leads out of the placement.
+- A local source in a project manifest must resolve inside the project, and so must every symlink under it. `install`, `upgrade -p` and `enable -p` refuse any other local source unless run with `--allow-outside-local-sources`. Local sources in the global manifest are not limited, since only the user writes that manifest.
 
 A value that fails a check stops the operation for that skill with an error, before anything is written.
 

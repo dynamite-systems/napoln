@@ -3,14 +3,19 @@
 import os
 
 import pytest
+import tomli_w
 
 from napoln.core.manifest import (
     AgentPlacement,
     Manifest,
     SkillEntry,
     add_skill_to_manifest,
+    check_project_root,
+    is_global_manifest,
+    placement_record,
     read_manifest,
     remove_skill_from_manifest,
+    source_record,
     write_manifest,
 )
 from napoln.errors import ManifestError
@@ -193,6 +198,159 @@ class TestReadWriteManifest:
 
         assert set(read_manifest(path).skills) == {"alpha"}
         assert [p.name for p in tmp_path.iterdir()] == ["manifest.toml"]
+
+
+def _write_project_manifest(path, placement):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        tomli_w.dumps(
+            {
+                "napoln": {"schema": 1},
+                "skills": {
+                    "my-skill": {
+                        "source": "github.com/owner/repo",
+                        "version": "1.0.0",
+                        "store_hash": "abc1234",
+                        "installed": "",
+                        "updated": "",
+                        "agents": {
+                            "claude-code": {
+                                "path": placement,
+                                "link_mode": "copy",
+                                "scope": "project",
+                            }
+                        },
+                    }
+                },
+            }
+        )
+    )
+
+
+class TestProjectPlacementPaths:
+    """Project placement paths are stored relative to the project root."""
+
+    def test_placement_record_is_relative_for_project_scope(self, tmp_path):
+        path = tmp_path / ".claude" / "skills" / "my-skill"
+
+        assert placement_record(path, "project", tmp_path) == ".claude/skills/my-skill"
+        assert placement_record(path, "global") == str(path)
+
+    def test_relative_placement_round_trip(self, tmp_path):
+        path = tmp_path / ".napoln" / "manifest.toml"
+        _write_project_manifest(path, ".claude/skills/my-skill")
+
+        mf = read_manifest(path, tmp_path)
+        write_manifest(mf, path)
+
+        assert read_manifest(path, tmp_path).skills["my-skill"].agents["claude-code"].path == (
+            ".claude/skills/my-skill"
+        )
+        assert '"/' not in path.read_text()
+
+    def test_absolute_path_inside_project_is_read_as_relative(self, tmp_path):
+        path = tmp_path / ".napoln" / "manifest.toml"
+        _write_project_manifest(path, str(tmp_path / ".claude" / "skills" / "my-skill"))
+
+        mf = read_manifest(path, tmp_path)
+
+        assert mf.skills["my-skill"].agents["claude-code"].path == ".claude/skills/my-skill"
+
+    def test_absolute_path_outside_project_is_kept(self, tmp_path):
+        path = tmp_path / "project" / ".napoln" / "manifest.toml"
+        elsewhere = str(tmp_path / "elsewhere" / ".claude" / "skills" / "my-skill")
+        _write_project_manifest(path, elsewhere)
+
+        mf = read_manifest(path, tmp_path / "project")
+
+        assert mf.skills["my-skill"].agents["claude-code"].path == elsewhere
+
+    @pytest.mark.parametrize(
+        "source, scope, expected",
+        [
+            ("{root}/skills/my-skill", "project", "./skills/my-skill"),
+            ("{root}", "project", "."),
+            ("{other}/my-skill", "project", "{other}/my-skill"),
+            ("github.com/owner/repo", "project", "github.com/owner/repo"),
+            ("bundled", "project", "bundled"),
+            ("{root}/skills/my-skill", "global", "{root}/skills/my-skill"),
+        ],
+        ids=["inside", "root", "outside", "git", "bundled", "global"],
+    )
+    def test_source_record(self, tmp_path, source, scope, expected):
+        root = tmp_path / "project"
+        other = tmp_path / "other"
+
+        result = source_record(source.format(root=root, other=other), scope, root)
+
+        assert result == expected.format(root=root, other=other)
+
+    def test_absolute_local_source_inside_project_is_read_as_relative(self, tmp_path):
+        path = tmp_path / ".napoln" / "manifest.toml"
+        _write_project_manifest(path, ".claude/skills/my-skill")
+        text = path.read_text().replace(
+            '"github.com/owner/repo"', f'"{tmp_path / "skills" / "my-skill"}"'
+        )
+        path.write_text(text)
+
+        assert read_manifest(path, tmp_path).skills["my-skill"].source == "./skills/my-skill"
+
+    def test_without_project_root_paths_are_unchanged(self, tmp_path):
+        path = tmp_path / ".napoln" / "manifest.toml"
+        absolute = str(tmp_path / ".claude" / "skills" / "my-skill")
+        _write_project_manifest(path, absolute)
+
+        assert read_manifest(path).skills["my-skill"].agents["claude-code"].path == absolute
+
+
+class TestIsGlobalManifest:
+    """A project command must not treat the global manifest as a project manifest."""
+
+    def test_home_directory_with_default_napoln_home(self, tmp_path):
+        napoln_home = tmp_path / ".napoln"
+        napoln_home.mkdir()
+
+        assert is_global_manifest(napoln_home, tmp_path)
+        with pytest.raises(ManifestError, match="global manifest"):
+            check_project_root(napoln_home, tmp_path)
+
+    def test_other_project(self, tmp_path):
+        napoln_home = tmp_path / "home" / ".napoln"
+        (tmp_path / "project" / ".napoln").mkdir(parents=True)
+        napoln_home.mkdir(parents=True)
+
+        assert not is_global_manifest(napoln_home, tmp_path / "project")
+        check_project_root(napoln_home, tmp_path / "project")
+
+    def test_manifest_linked_to_the_global_manifest(self, tmp_path):
+        napoln_home = tmp_path / "home" / ".napoln"
+        napoln_home.mkdir(parents=True)
+        (napoln_home / "manifest.toml").write_text("")
+        (tmp_path / "project" / ".napoln").mkdir(parents=True)
+        (tmp_path / "project" / ".napoln" / "manifest.toml").symlink_to(
+            napoln_home / "manifest.toml"
+        )
+
+        assert is_global_manifest(napoln_home, tmp_path / "project")
+
+    def test_differently_cased_napoln_home(self, tmp_path):
+        (tmp_path / ".napoln").mkdir()
+        if not (tmp_path / ".NAPOLN").exists():
+            pytest.skip("filesystem is case-sensitive")
+
+        assert is_global_manifest(tmp_path / ".NAPOLN", tmp_path)
+
+    def test_symlink_loop_is_not_the_global_manifest(self, tmp_path):
+        napoln_home = tmp_path / "home" / ".napoln"
+        napoln_home.mkdir(parents=True)
+        project = tmp_path / "project"
+        project.mkdir()
+        (project / ".napoln").symlink_to(project / ".napoln")
+
+        try:
+            assert not is_global_manifest(napoln_home, project)
+        except ManifestError as e:
+            assert "Could not resolve" in str(e)
 
 
 class TestAddSkillToManifest:

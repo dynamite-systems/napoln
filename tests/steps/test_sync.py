@@ -32,6 +32,18 @@ def test_install_restore_from_manifest():
     pass
 
 
+@scenario("../features/sync.feature", "Install refuses a local source outside the project")
+def test_install_refuses_outside_source():
+    pass
+
+
+@scenario(
+    "../features/sync.feature", "Install uses a local source outside the project when allowed"
+)
+def test_install_allows_outside_source():
+    pass
+
+
 # ─── Given ────────────────────────────────────────────────────────────────────
 # "Claude Code is installed" and 'a skill "{name}" is installed' are in conftest.
 
@@ -42,21 +54,28 @@ def napoln_home_no_manifest(env: NapolnTestEnv):
 
 
 @given(
-    parsers.parse('a project manifest references "{name}" from a local source'),
+    parsers.parse('a project manifest references "{name}" from a local source {where}'),
 )
 def project_manifest_with_skill(
     env: NapolnTestEnv,
     name: str,
+    where: str,
     monkeypatch,
 ):
     from napoln.core.hasher import hash_skill
 
-    skill_path = env.create_local_skill(name)
-    content_hash = hash_skill(skill_path)
-
     project = env.tmp_path / "project"
     project.mkdir()
     monkeypatch.chdir(project)
+
+    skill_path = env.create_local_skill(name)
+    source = str(skill_path)
+    if where == "inside the project":
+        (project / "skills").mkdir()
+        skill_path = skill_path.rename(project / "skills" / name)
+        source = f"./skills/{name}"
+    content_hash = hash_skill(skill_path)
+    env._local_source = skill_path
 
     skill_placement = project / ".claude" / "skills" / name
     manifest_dir = project / ".napoln"
@@ -66,14 +85,14 @@ def project_manifest_with_skill(
         "napoln": {"schema": 1},
         "skills": {
             name: {
-                "source": str(skill_path),
+                "source": source,
                 "version": "1.0.0",
                 "store_hash": content_hash,
                 "installed": "2026-01-01T00:00:00Z",
                 "updated": "2026-01-01T00:00:00Z",
                 "agents": {
                     "claude-code": {
-                        "path": str(skill_placement),
+                        "path": f".claude/skills/{name}",
                         "link_mode": "copy",
                         "scope": "project",
                     }
@@ -110,6 +129,17 @@ def run_install(env: NapolnTestEnv, args: str, cli_runner: CliRunner):
 
 # ─── Then ────────────────────────────────────────────────────────────────────
 # "the exit code is" and "the output contains" are in conftest.
+
+
+@then("the output names the local source path")
+def output_names_source(result_env: NapolnTestEnv):
+    assert str(result_env._local_source) in result_env.result.output, result_env.result.output
+
+
+@then("the skill is not placed in the project")
+def skill_not_placed(result_env: NapolnTestEnv):
+    assert result_env._project_skill_placement is not None
+    assert not result_env._project_skill_placement.exists()
 
 
 @then("the skill is placed in the Claude Code skills directory")

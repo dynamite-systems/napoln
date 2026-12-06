@@ -259,7 +259,7 @@ def project(cli, tmp_path, monkeypatch):
     proj = tmp_path / "project"
     proj.mkdir()
     monkeypatch.chdir(proj)
-    skill = _write_skill(tmp_path / "src" / "good")
+    skill = _write_skill(proj / "src" / "good")
     result = cli("add", str(skill), "-p", "--agents", "claude-code")
     assert result.exit_code == 0, result.output
     manifest_path = proj / ".napoln" / "manifest.toml"
@@ -294,6 +294,8 @@ PROJECT_TAMPERING = {
     "version-traversal": ({"version": f"../../{ESCAPE}"}, "Invalid version"),
     "version-nul": ({"version": f"1.0\x00{ESCAPE}"}, "Invalid version"),
     "hash-traversal": ({"store_hash": f"../../{ESCAPE}"}, "Invalid store hash"),
+    "source-outside": ({"source": "{tmp}/victim/good"}, "is outside the project"),
+    "source-nul": ({"source": f"/tmp/x\x00{ESCAPE}"}, "Invalid source"),
     "placement-outside": ({"path": "{tmp}/victim/good"}, "Invalid placement path"),
     "placement-global": ({"path": "{home}/.claude/skills/good"}, "Invalid placement path"),
     "placement-traversal": (
@@ -307,7 +309,7 @@ PROJECT_TAMPERING = {
 
 def _fill(changes: dict, tmp_path: Path, home: Path, proj: Path) -> dict:
     return {
-        k: v.format(tmp=tmp_path, home=home, proj=proj) if k == "path" else v
+        k: v.format(tmp=tmp_path, home=home, proj=proj) if k in ("path", "source") else v
         for k, v in changes.items()
     }
 
@@ -454,3 +456,305 @@ class TestProjectManifestValues:
         result = cli("install", "-p")
 
         _assert_clean_failure(result, "Invalid skill name")
+
+
+def _copied_secret(root: Path) -> list[Path]:
+    return [
+        p
+        for p in root.rglob("*")
+        if p.is_file() and not p.is_symlink() and b"secret contents" in p.read_bytes()
+    ]
+
+
+@pytest.fixture
+def outside_source(tmp_path):
+    """A skill directory outside the project, holding a file that must not be copied in."""
+    skill = _write_skill(tmp_path / "outside" / "good")
+    (skill / "secret.txt").write_text("secret contents")
+    return skill
+
+
+class TestProjectLocalSources:
+    """A project manifest may only use local sources inside the project."""
+
+    def test_inside_source_restores_with_empty_store(self, cli, project):
+        shutil.rmtree(project.placement)
+        shutil.rmtree(cli.napoln_home / "store")
+
+        result = cli("install", "-p")
+
+        assert result.exit_code == 0, result.output
+        assert (project.placement / "SKILL.md").is_file()
+
+    @pytest.mark.parametrize("store", ["empty", "cached"])
+    def test_install_refuses_outside_source(self, cli, project, outside_source, store):
+        shutil.rmtree(project.placement)
+        if store == "empty":
+            shutil.rmtree(cli.napoln_home / "store")
+        project.edit(source=str(outside_source))
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "Local source for 'good' is outside the project")
+        assert str(outside_source) in result.output
+        assert "--allow-outside-local-sources" in result.output
+        assert "Project skills: 0 restored, 1 failed" in result.output
+        assert "up to date" not in result.output
+        assert not project.placement.exists()
+        assert _copied_secret(project.root) == []
+        assert _copied_secret(cli.napoln_home) == []
+
+    def test_install_refuses_relative_source_outside(self, cli, project, outside_source):
+        shutil.rmtree(project.placement)
+        shutil.rmtree(cli.napoln_home / "store")
+        project.edit(source="../outside/good")
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "is outside the project")
+        assert _copied_secret(project.root) == []
+
+    def test_flag_allows_outside_source(self, cli, project, outside_source):
+        shutil.rmtree(project.placement)
+        shutil.rmtree(cli.napoln_home / "store")
+        project.edit(source=str(outside_source))
+
+        result = cli("install", "-p", "--allow-outside-local-sources")
+
+        assert result.exit_code == 0, result.output
+        assert f"Using local source outside the project for 'good': {outside_source}" in (
+            result.output
+        )
+        assert (project.placement / "secret.txt").read_text() == "secret contents"
+
+    def test_install_refuses_source_linked_out_of_project(self, cli, project, outside_source):
+        shutil.rmtree(project.placement)
+        shutil.rmtree(cli.napoln_home / "store")
+        link = project.root / "src" / "linked"
+        link.symlink_to(outside_source, target_is_directory=True)
+        project.edit(source=str(link))
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "is outside the project")
+        assert str(outside_source) in result.output
+        assert not project.placement.exists()
+        assert _copied_secret(cli.napoln_home) == []
+
+    def test_install_refuses_bare_name_linked_out_of_project(self, cli, project, tmp_path):
+        shutil.rmtree(project.placement)
+        (project.root / "linked").symlink_to(tmp_path / "missing", target_is_directory=True)
+        project.edit(source="linked")
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "is outside the project")
+        assert str(tmp_path / "missing") in result.output
+        assert not project.placement.exists()
+
+    def test_install_refuses_symlink_loop_with_cached_store(self, cli, project):
+        shutil.rmtree(project.placement)
+        (project.root / "loop").symlink_to(project.root / "loop")
+        project.edit(source="./loop")
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "Cannot resolve local source for 'good': ./loop")
+        assert not project.placement.exists()
+
+    def test_install_refuses_symlink_loop_inside_source(self, cli, project):
+        shutil.rmtree(project.placement)
+        loop = project.root / "src" / "good" / "loop"
+        loop.symlink_to(loop)
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "Cannot resolve local source")
+        assert str(loop) in result.output
+        assert not project.placement.exists()
+
+    def test_install_handles_overlong_bare_source(self, cli, project):
+        project.edit(source="a" * 300)
+
+        result = cli("install", "-p")
+
+        assert result.exception is None or isinstance(result.exception, SystemExit), repr(
+            result.exception
+        )
+        assert "Traceback" not in result.output
+
+    def test_install_refuses_file_linked_out_of_project(self, cli, project, outside_source):
+        shutil.rmtree(project.placement)
+        shutil.rmtree(cli.napoln_home / "store")
+        source = Path(tomllib.loads(project.path.read_text())["skills"]["good"]["source"])
+        (source / "notes.md").symlink_to(outside_source / "secret.txt")
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "Local source for 'good' links outside the project")
+        assert "notes.md" in result.output
+        assert _copied_secret(project.root) == []
+        assert _copied_secret(cli.napoln_home) == []
+
+    def test_upgrade_refuses_outside_source(self, cli, project, outside_source):
+        project.edit(source=str(outside_source))
+
+        result = cli("upgrade", "good", "-p", "--force")
+
+        _assert_clean_failure(result, "is outside the project")
+        assert _copied_secret(project.root) == []
+        assert _copied_secret(cli.napoln_home) == []
+
+    def test_upgrade_flag_allows_outside_source(self, cli, project, outside_source):
+        project.edit(source=str(outside_source))
+
+        result = cli("upgrade", "good", "-p", "--force", "--allow-outside-local-sources")
+
+        assert result.exit_code == 0, result.output
+        assert (project.placement / "secret.txt").is_file()
+
+    def test_enable_refuses_outside_source(self, cli, project, outside_source, monkeypatch):
+        shutil.rmtree(cli.napoln_home / "store")
+        project.edit(source=str(outside_source))
+        monkeypatch.setattr("napoln.commands.enable.pick_skills", lambda choices: choices)
+
+        result = cli("enable", "pi", "-p")
+
+        _assert_clean_failure(result, "is outside the project")
+        assert not (project.root / ".agents" / "skills" / "good").exists()
+        assert _copied_secret(project.root) == []
+
+    def test_upgrade_never_reads_bundled_from_the_project(self, cli, project, outside_source):
+        (project.root / "bundled").symlink_to(outside_source, target_is_directory=True)
+        project.edit(source="bundled")
+
+        result = cli("upgrade", "good", "-p", "--force")
+
+        assert result.exit_code == 0, result.output
+        assert "unsupported source type" in result.output
+        assert _copied_secret(project.placement) == []
+        assert _copied_secret(cli.napoln_home) == []
+
+    def test_enable_checks_existing_placements(self, cli, project, tmp_path, monkeypatch):
+        project.edit(path=f"{tmp_path}/elsewhere/.claude/skills/good")
+        monkeypatch.setattr("napoln.commands.enable.pick_skills", lambda choices: choices)
+
+        result = cli("enable", "pi", "-p")
+
+        _assert_clean_failure(result, "absolute path outside the project")
+        assert not (project.root / ".agents" / "skills" / "good").exists()
+
+    def test_project_commands_refuse_the_global_manifest(self, cli, tmp_path, monkeypatch):
+        skill = _write_skill(tmp_path / "src" / "good")
+        assert cli("add", str(skill), "--agents", "claude-code").exit_code == 0
+        global_manifest = cli.napoln_home / "manifest.toml"
+        before = global_manifest.read_text()
+        monkeypatch.chdir(cli.home)
+
+        for args in (["add", str(skill), "-p"], ["remove", "good", "-p"], ["upgrade", "-p"]):
+            result = cli(*args, "--agents", "claude-code") if args[0] != "upgrade" else cli(*args)
+            _assert_clean_failure(result, "The project manifest here is napoln's global manifest")
+
+        assert global_manifest.read_text() == before
+
+    def test_global_local_source_outside_any_project_still_works(self, cli, outside_source):
+        result = cli("add", str(outside_source), "--agents", "claude-code")
+        assert result.exit_code == 0, result.output
+        shutil.rmtree(cli.home / ".claude" / "skills" / "good")
+        shutil.rmtree(cli.napoln_home / "store")
+
+        result = cli("install", "-g")
+
+        assert result.exit_code == 0, result.output
+        assert (cli.home / ".claude" / "skills" / "good" / "secret.txt").is_file()
+
+
+class TestProjectManifestPaths:
+    """Project manifests store placements and local sources relative to the project root."""
+
+    def test_add_stores_relative_placement(self, project):
+        data = tomllib.loads(project.path.read_text())
+
+        assert data["skills"]["good"]["agents"]["claude-code"]["path"] == ".claude/skills/good"
+        assert str(project.root) not in str(data["skills"]["good"]["agents"])
+
+    def test_checkout_at_another_location_installs(self, cli, cached_repo, tmp_path, monkeypatch):
+        first = tmp_path / "first"
+        first.mkdir()
+        monkeypatch.chdir(first)
+        result = cli("add", "owner/repo", "-s", "alpha", "-p", "--agents", "claude-code")
+        assert result.exit_code == 0, result.output
+
+        second = tmp_path / "second"
+        second.mkdir()
+        shutil.copytree(first / ".napoln", second / ".napoln")
+        monkeypatch.chdir(second)
+        result = cli("install", "-p")
+
+        assert result.exit_code == 0, result.output
+        assert (second / ".claude" / "skills" / "alpha" / "SKILL.md").is_file()
+
+    def test_add_stores_relative_local_source(self, project):
+        data = tomllib.loads(project.path.read_text())
+
+        assert data["skills"]["good"]["source"] == "./src/good"
+
+    def test_checkout_with_local_source_at_another_location_installs(
+        self, cli, project, tmp_path, monkeypatch
+    ):
+        second = tmp_path / "second"
+        shutil.copytree(project.root, second, ignore=shutil.ignore_patterns(".claude"))
+        shutil.rmtree(cli.napoln_home / "store")
+        monkeypatch.chdir(second)
+
+        result = cli("install", "-p")
+
+        assert result.exit_code == 0, result.output
+        assert (second / ".claude" / "skills" / "good" / "SKILL.md").is_file()
+
+    def test_old_absolute_local_source_inside_project_still_works(self, cli, project):
+        shutil.rmtree(project.placement)
+        shutil.rmtree(cli.napoln_home / "store")
+        project.edit(source=str(project.root / "src" / "good"))
+
+        result = cli("install", "-p")
+        assert result.exit_code == 0, result.output
+        assert (project.placement / "SKILL.md").is_file()
+
+        result = cli("remove", "napoln-manage", "-p")
+        assert result.exit_code == 0, result.output
+        assert tomllib.loads(project.path.read_text())["skills"]["good"]["source"] == "./src/good"
+
+    def test_remove_from_source_matches_absolute_path(self, cli, project):
+        result = cli("remove", "--from-source", str(project.root / "src" / "good"), "-p")
+
+        assert result.exit_code == 0, result.output
+        assert "good" not in tomllib.loads(project.path.read_text())["skills"]
+        assert not project.placement.exists()
+
+    def test_old_absolute_manifest_inside_project_still_works(self, cli, project):
+        shutil.rmtree(project.placement)
+        project.edit(path=str(project.placement))
+
+        result = cli("install", "-p")
+        assert result.exit_code == 0, result.output
+        assert (project.placement / "SKILL.md").is_file()
+
+        result = cli("remove", "napoln-manage", "-p")
+        assert result.exit_code == 0, result.output
+        data = tomllib.loads(project.path.read_text())
+        assert data["skills"]["good"]["agents"]["claude-code"]["path"] == ".claude/skills/good"
+
+        result = cli("remove", "good", "-p")
+        assert result.exit_code == 0, result.output
+        assert not project.placement.exists()
+
+    def test_old_absolute_manifest_from_another_checkout_is_refused(self, cli, project, tmp_path):
+        shutil.rmtree(project.placement)
+        project.edit(path=f"{tmp_path}/elsewhere/.claude/skills/good")
+
+        result = cli("install", "-p")
+
+        _assert_clean_failure(result, "absolute path outside the project")
+        assert "'.claude/skills/good'" in result.output
+        assert not (tmp_path / "elsewhere").exists()

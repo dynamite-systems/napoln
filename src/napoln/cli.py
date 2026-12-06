@@ -27,6 +27,32 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
+ALLOW_OUTSIDE_SOURCES_HELP = (
+    "Allow local sources in the project manifest that resolve outside the project."
+)
+
+
+def _project_root(project: bool) -> Path | None:
+    """Return the current directory as the project root, or None without -p.
+
+    Exits with an error if the project manifest would be the global manifest.
+    """
+    if not project:
+        return None
+    from napoln import output
+    from napoln.core.home import get_napoln_home
+    from napoln.core.manifest import check_project_root
+    from napoln.errors import ManifestError
+
+    root = Path.cwd()
+    try:
+        check_project_root(get_napoln_home(), root)
+    except ManifestError as e:
+        output.error(str(e), cause=e.cause, fix=e.fix)
+        raise typer.Exit(code=1)
+    return root
+
+
 # ─── Global options ───────────────────────────────────────────────────────────
 
 
@@ -75,7 +101,7 @@ def add(
 
     agent_ids = [a.strip() for a in agents.split(",")] if agents else None
     scope = "project" if project else "global"
-    project_root = Path.cwd() if project else None
+    project_root = _project_root(project)
 
     # Map --all flag to skill_filter='*'
     skill_filter = "*" if all_skills else skill
@@ -119,7 +145,7 @@ def remove(
 
     agent_ids = [a.strip() for a in agents.split(",")] if agents else None
     scope = "project" if project else "global"
-    project_root = Path.cwd() if project else None
+    project_root = _project_root(project)
 
     exit_code = run_remove(
         names=name,
@@ -153,13 +179,16 @@ def upgrade(
         bool, typer.Option("--force", help="Replace working copies without merging.")
     ] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Show what would happen.")] = False,
+    allow_outside_local_sources: Annotated[
+        bool, typer.Option("--allow-outside-local-sources", help=ALLOW_OUTSIDE_SOURCES_HELP)
+    ] = False,
 ) -> None:
     """Upgrade one or all skills."""
     from napoln.commands.upgrade import run_upgrade
 
     agent_ids = [a.strip() for a in agents.split(",")] if agents else None
     scope = "project" if project else "global"
-    project_root = Path.cwd() if project else None
+    project_root = _project_root(project)
 
     exit_code = run_upgrade(
         name=name,
@@ -169,6 +198,7 @@ def upgrade(
         force=force,
         scope=scope,
         project_root=project_root,
+        allow_outside_sources=allow_outside_local_sources,
     )
     raise typer.Exit(code=exit_code)
 
@@ -213,6 +243,9 @@ def install(
         bool, typer.Option("--global", "-g", help="Sync only the global manifest.")
     ] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Show what would happen.")] = False,
+    allow_outside_local_sources: Annotated[
+        bool, typer.Option("--allow-outside-local-sources", help=ALLOW_OUTSIDE_SOURCES_HELP)
+    ] = False,
 ) -> None:
     """Restore skill placements from manifests."""
     from napoln.commands.install import run_install
@@ -221,6 +254,7 @@ def install(
         project_only=project,
         global_only=global_only,
         dry_run=dry_run,
+        allow_outside_sources=allow_outside_local_sources,
     )
     raise typer.Exit(code=exit_code)
 
@@ -237,18 +271,22 @@ def enable(
     project: Annotated[
         bool, typer.Option("--project", "-p", help="Enable skills in project scope.")
     ] = False,
+    allow_outside_local_sources: Annotated[
+        bool, typer.Option("--allow-outside-local-sources", help=ALLOW_OUTSIDE_SOURCES_HELP)
+    ] = False,
 ) -> None:
     """Extend installed skills to additional agents."""
     from napoln.commands.enable import run_enable
 
     agent_ids = [agent] if agent else None
     scope = "project" if project else "global"
-    project_root = Path.cwd() if project else None
+    project_root = _project_root(project)
 
     exit_code = run_enable(
         agent_ids=agent_ids,
         scope=scope,
         project_root=project_root,
+        allow_outside_sources=allow_outside_local_sources,
     )
     raise typer.Exit(code=exit_code)
 
@@ -332,7 +370,7 @@ def config_doctor(
     from napoln.commands.config import run_config_doctor
 
     scope = "project" if project else "global"
-    project_root = Path.cwd() if project else None
+    project_root = _project_root(project)
 
     exit_code = run_config_doctor(scope=scope, project_root=project_root, json_output=json_out)
     raise typer.Exit(code=exit_code)

@@ -83,6 +83,31 @@ class TestCheckPlacementPath:
         path = check_placement_path(str(project / rel), "my-skill", tmp_path, "project", project)
         assert path == project / rel
 
+    def test_relative_project_placement_is_anchored_to_project_root(self, tmp_path):
+        project = tmp_path / "project"
+        path = check_placement_path(
+            ".claude/skills/my-skill", "my-skill", tmp_path, "project", project
+        )
+        assert path == project / ".claude" / "skills" / "my-skill"
+
+    def test_rejects_absolute_project_placement_from_another_checkout(self, tmp_path):
+        project = tmp_path / "project"
+        other = str(tmp_path / "other-checkout" / ".agents" / "skills" / "my-skill")
+
+        with pytest.raises(UnsafePathError) as exc:
+            check_placement_path(other, "my-skill", tmp_path, "project", project)
+
+        assert "absolute path outside the project" in exc.value.cause
+        assert "'.agents/skills/my-skill'" in exc.value.fix
+
+    @pytest.mark.parametrize(
+        "path", ["../outside/.claude/skills/my-skill", ".claude/skills/../../../x/my-skill"]
+    )
+    def test_rejects_relative_project_placement_that_escapes(self, tmp_path, path):
+        project = tmp_path / "project"
+        with pytest.raises(UnsafePathError):
+            check_placement_path(path, "my-skill", tmp_path, "project", project)
+
     @pytest.mark.parametrize(
         "path, scope",
         [

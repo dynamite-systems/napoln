@@ -22,9 +22,15 @@ from napoln.core.safepath import (
     check_ref,
     check_tree,
     ensure_within,
+    find_outside,
 )
 from napoln.core.store import get_stored_skill, store_skill
-from napoln.errors import MultipleSkillsError, ResolverError, SourcePathNotFoundError
+from napoln.errors import (
+    MultipleSkillsError,
+    ResolverError,
+    SourcePathNotFoundError,
+    UnsafePathError,
+)
 
 
 class SourceType(StrEnum):
@@ -98,7 +104,7 @@ class ParsedSource:
     local_path: Path | None = None  # for local sources
 
 
-def parse_source(source: str) -> ParsedSource:
+def parse_source(source: str, base: Path | None = None) -> ParsedSource:
     """Parse a source identifier into its components.
 
     Handles:
@@ -110,6 +116,8 @@ def parse_source(source: str) -> ParsedSource:
 
     Args:
         source: Source identifier string.
+        base: Directory that relative local paths are relative to. Defaults
+            to the current directory.
 
     Returns:
         ParsedSource with parsed components.
@@ -117,7 +125,7 @@ def parse_source(source: str) -> ParsedSource:
     # Local path
     if source.startswith(("./", "../", "/")):
         try:
-            local_path = Path(source).resolve()
+            local_path = (base / source if base else Path(source)).resolve()
         except RuntimeError as e:
             raise ResolverError(
                 f"Could not resolve local path: {source}",
@@ -136,7 +144,7 @@ def parse_source(source: str) -> ParsedSource:
         )
 
     # Check if it looks like a Windows path or just a directory name
-    local_path = Path(source)
+    local_path = base / source if base else Path(source)
     if local_path.exists() and local_path.is_dir():
         return ParsedSource(
             source_type=SourceType.LOCAL,
@@ -250,6 +258,78 @@ def resolve_local(parsed: ParsedSource) -> ResolvedSource:
         source_id=str(skill_dir),
         skill_dir=skill_dir,
         version=version,
+    )
+
+
+def _unresolvable_source(install_id: str, source: str, cause: str) -> UnsafePathError:
+    """Return the error for a local source that cannot be resolved."""
+    return UnsafePathError(
+        f"Cannot resolve local source for {install_id!r}: {source}",
+        cause=cause,
+        fix="Fix or remove this skill's entry in the manifest.",
+    )
+
+
+def check_project_source(
+    install_id: str, source: str, project_root: Path, allow_outside: bool = False
+) -> Path | None:
+    """Check that a local source from a project manifest stays inside the project.
+
+    A project manifest is committed to the project's repository, so a local
+    source in it could name any directory on the machine. The source, and
+    everything under it, must resolve inside project_root after following
+    symlinks. Relative paths are relative to project_root, and a bare name
+    that is a symlink in project_root is checked as a local path. Other
+    source types are left to their own checks.
+
+    Returns:
+        None if the source is not a local path or stays inside the project.
+        With allow_outside, the path that leads outside, if any.
+
+    Raises:
+        UnsafePathError: If the source leads outside the project and
+            allow_outside is false, or a local path cannot be resolved.
+    """
+    if source == "bundled":
+        return None
+    explicit = source.startswith(("./", "../", "/"))
+    try:
+        if not explicit and (project_root / source).is_symlink():
+            source, explicit = f"./{source}", True
+        parsed = parse_source(source, project_root)
+    except ResolverError as e:
+        if not explicit:
+            return None
+        raise _unresolvable_source(install_id, source, e.cause or str(e)) from e
+    except (OSError, ValueError) as e:
+        raise UnsafePathError(f"Invalid source for {install_id!r} {source!r}", cause=str(e)) from e
+    if parsed.source_type != SourceType.LOCAL or parsed.local_path is None:
+        return None
+    local = parsed.local_path
+    try:
+        local.resolve(strict=True)
+    except FileNotFoundError:
+        pass
+    except (OSError, RuntimeError) as e:
+        raise _unresolvable_source(install_id, source, str(e)) from e
+    outside = find_outside(project_root, local)
+    if outside is None or allow_outside:
+        return outside
+    fix = (
+        "Use a local source inside the project, or rerun with "
+        "--allow-outside-local-sources if you trust this path."
+    )
+    if outside == local:
+        resolves = f"{source} resolves to it; " if source != str(local) else ""
+        raise UnsafePathError(
+            f"Local source for {install_id!r} is outside the project: {local}",
+            cause=f"{resolves}project manifests may only use local sources inside {project_root}",
+            fix=fix,
+        )
+    raise UnsafePathError(
+        f"Local source for {install_id!r} links outside the project: {outside}",
+        cause=f"it resolves to {outside.resolve()}, outside {project_root}",
+        fix=fix,
     )
 
 
@@ -804,10 +884,12 @@ def resolve_and_store(
     skill_name: str,
     napoln_home: Path,
     version_constraint: str | None = None,
+    base: Path | None = None,
 ) -> tuple[Path, str]:
     """Resolve a source and store the skill. Returns (store_path, content_hash).
 
     Handles local paths, git sources, and the special "bundled" source.
+    Relative local paths are relative to base, or the current directory.
     Raises ResolverError, StoreError, or UnsafePathError on failure.
     """
     check_install_id(skill_name)
@@ -817,7 +899,7 @@ def resolve_and_store(
             raise ResolverError(f"Bundled skill '{skill_name}' not found")
         return store_skill(skill_dir, skill_name, version_constraint or "0.1.0", napoln_home)
 
-    parsed = parse_source(source)
+    parsed = parse_source(source, base)
 
     resolved: ResolvedSource
     if parsed.source_type == SourceType.LOCAL:
@@ -847,8 +929,11 @@ def ensure_stored(
     store_hash: str,
     source: str,
     napoln_home: Path,
+    base: Path | None = None,
 ) -> Path:
     """Return the store path for a skill, re-fetching from source if missing.
+
+    Relative local sources are relative to base, or the current directory.
 
     Raises ResolverError or StoreError if the skill can't be found or fetched,
     or UnsafePathError if the name, version, or hash is not safe to use in a path.
@@ -857,5 +942,7 @@ def ensure_stored(
     if store_path is not None:
         return store_path
 
-    store_path, _ = resolve_and_store(source, skill_name, napoln_home, version_constraint=version)
+    store_path, _ = resolve_and_store(
+        source, skill_name, napoln_home, version_constraint=version, base=base
+    )
     return store_path
