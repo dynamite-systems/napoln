@@ -266,7 +266,7 @@ def install(
 def enable(
     agent: Annotated[
         Optional[str],
-        typer.Argument(help="Agent to enable skills for (e.g., hermes, claude-code)."),
+        typer.Argument(help="Agent to add skills to (e.g., hermes, claude-code)."),
     ] = None,
     project: Annotated[
         bool, typer.Option("--project", "-p", help="Enable skills in project scope.")
@@ -275,7 +275,7 @@ def enable(
         bool, typer.Option("--allow-outside-local-sources", help=ALLOW_OUTSIDE_SOURCES_HELP)
     ] = False,
 ) -> None:
-    """Extend installed skills to additional agents."""
+    """Add installed skills to another agent (to undo `off`, use `on`)."""
     from napoln.commands.enable import run_enable
 
     agent_ids = [agent] if agent else None
@@ -288,6 +288,51 @@ def enable(
         project_root=project_root,
         allow_outside_sources=allow_outside_local_sources,
     )
+    raise typer.Exit(code=exit_code)
+
+
+# ─── off / on ────────────────────────────────────────────────────────────────
+
+
+@app.command()
+def off(
+    name: Annotated[list[str], typer.Argument(help="Installed skill(s) to turn off.")],
+    project: Annotated[
+        bool, typer.Option("--project", "-p", help="Turn off project-scoped skills.")
+    ] = False,
+    agents: Annotated[
+        Optional[str],
+        typer.Option("--agents", help="Turn off for specific agents only (comma-separated)."),
+    ] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Show what would happen.")] = False,
+) -> None:
+    """Hide installed skills from agents without removing them."""
+    from napoln.commands.switch import run_off
+
+    agent_ids = [a.strip() for a in agents.split(",")] if agents else None
+    scope = "project" if project else "global"
+    exit_code = run_off(name, agent_ids, scope, _project_root(project), dry_run)
+    raise typer.Exit(code=exit_code)
+
+
+@app.command()
+def on(
+    name: Annotated[list[str], typer.Argument(help="Skill(s) to turn back on.")],
+    project: Annotated[
+        bool, typer.Option("--project", "-p", help="Turn on project-scoped skills.")
+    ] = False,
+    agents: Annotated[
+        Optional[str],
+        typer.Option("--agents", help="Turn on for specific agents only (comma-separated)."),
+    ] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Show what would happen.")] = False,
+) -> None:
+    """Turn skills back on after `napoln off`, with local edits intact."""
+    from napoln.commands.switch import run_on
+
+    agent_ids = [a.strip() for a in agents.split(",")] if agents else None
+    scope = "project" if project else "global"
+    exit_code = run_on(name, agent_ids, scope, _project_root(project), dry_run)
     raise typer.Exit(code=exit_code)
 
 

@@ -260,7 +260,26 @@ $ napoln install
 Reads global manifest + project manifest (if present).
 For each skill, re-places from store if placement is missing.
 Reports what was synced.
+Skips placements that are off.
 ```
+
+### Off and On
+
+```
+$ napoln off code-review
+
+~/.claude/skills/code-review  →  ~/.claude/.skills.napoln-off/code-review
+```
+
+Agents scan their skills directories recursively, so a renamed folder inside one can still be found. A skill that is off is moved to a directory next to the skills directory, which no supported agent scans. `napoln on` moves it back.
+
+- **One rename per placement.** The folder itself moves, so edits, file modes, and links are kept, and an interruption leaves each placement either on or off. Running the command again finishes the job. If the rename is not possible, the command fails and the placement stays where it was.
+- **The parked copy is the state.** The manifest does not change, so its format is the same and it cannot disagree with the disk.
+- **Nothing is overwritten.** If something new is at the original path, `on`, `off`, and `remove` stop and name both paths. `remove --agents` keeps a folder that another installed agent shares, and refuses if another agent links to it. `config doctor` reports the same conflict.
+- **Symlinks are moved, not followed.** A link that points to another placement is not turned on while its target is off.
+- **Shared folders.** `core/agents.py` lists every directory each agent reads by default. `off` and `on` use one rule: they refuse if the change would show the skill to, or hide it from, an installed agent that was not named. `enable` refuses in the same case. `off` warns if a named agent can still see another copy. Directories added in an agent's own settings are not checked.
+- **One version per skill.** `upgrade` skips a skill that is off for any agent, because the manifest holds one version for all of them. `add` and `enable` do not replace a copy that is off.
+- **Projects.** The parking directory contains a `.gitignore` so that parked skills are not committed.
 
 ### List
 
@@ -394,6 +413,9 @@ napoln remove <name> [-p|--project] [--agents <list>] [--dry-run]
 napoln upgrade [<name>] [-p|--project] [--version <ver>] [--force] [--dry-run]
 napoln list [-p|--project] [-g|--global] [-v|--verbose] [--json]
 napoln install [-p|--project] [-g|--global] [--dry-run]
+napoln enable [<agent>] [-p|--project]
+napoln off <name>... [-p|--project] [--agents <list>] [--dry-run]
+napoln on <name>... [-p|--project] [--agents <list>] [--dry-run]
 napoln init [<name>]
 napoln config
 napoln config set <key> <value>
@@ -412,7 +434,7 @@ napoln/
 ├── src/
 │   └── napoln/
 │       ├── __init__.py
-│       ├── cli.py                  # Typer CLI entry point (7 commands)
+│       ├── cli.py                  # Typer CLI entry point
 │       ├── errors.py               # Error types
 │       ├── output.py               # Terminal output formatting
 │       ├── prompts.py              # Interactive skill picker (questionary)
@@ -423,6 +445,7 @@ napoln/
 │       │   ├── list_cmd.py
 │       │   ├── install.py
 │       │   ├── init.py
+│       │   ├── switch.py          # The off and on commands
 │       │   └── config.py          # Also contains doctor and gc subcommands
 │       ├── core/                   # Core logic (no CLI dependency)
 │       │   ├── agents.py               # Agent detection, path configuration
@@ -430,6 +453,7 @@ napoln/
 │       │   ├── linker.py               # Reflink/copy placement
 │       │   ├── manifest.py             # Manifest TOML read/write
 │       │   ├── merger.py               # Three-way merge (git merge-file + fallback)
+│       │   ├── parking.py              # Moves placements out of agents' sight and back
 │       │   ├── resolver.py             # Source resolution (git, local, registry)
 │       │   ├── safepath.py             # Checks names, versions, and paths before use
 │       │   ├── store.py                # Content-addressed store operations

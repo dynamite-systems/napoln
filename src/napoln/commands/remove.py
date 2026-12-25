@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import shutil
+import os
 from pathlib import Path
 
 from napoln import output
-from napoln.core import manifest
-from napoln.core.agents import check_placement_path
+from napoln.core import manifest, parking
 from napoln.core.home import get_napoln_home
 from napoln.core.resolver import normalize_source_for_match
-from napoln.errors import UnsafePathError
+from napoln.errors import PlacementError, UnsafePathError
 
 
 def _resolve_from_source(
@@ -117,7 +116,8 @@ def _remove_single(
     """Remove a single skill from manifest and filesystem.
 
     Nothing is deleted, and the entry is kept, if any of its placement paths
-    points outside the agent skills directories for the scope.
+    is outside the agent skills directories for the scope, or if an agent that
+    keeps the skill links to a copy that would be deleted.
 
     Returns:
         0 on success, 1 on error.
@@ -132,29 +132,35 @@ def _remove_single(
     agents_to_remove = agent_ids if agent_ids else list(entry.agents.keys())
 
     try:
-        placement_paths = [
-            check_placement_path(
-                entry.agents[agent_id].path, name, Path.home(), scope, project_root
+        paths = parking.placement_paths(name, entry, Path.home(), scope, project_root)
+        placement_paths = [paths[a] for a in agents_to_remove if a in paths]
+        remaining = {a: path for a, path in paths.items() if a not in agents_to_remove}
+        for placement_path in placement_paths:
+            parking.check_no_conflict(placement_path)
+        kept = {parking.location(path) for path in remaining.values()}
+        removed = {parking.location(path) for path in placement_paths} - kept
+        linked = [a for a, p in remaining.items() if not removed.isdisjoint(parking.link_chain(p))]
+        if linked:
+            flag = " -p" if scope == "project" else ""
+            raise PlacementError(
+                f"'{name}' was not removed, because {parking.agent_names(linked)} links to that copy",
+                fix=f"Run `napoln remove {name}{flag} --agents "
+                f"{','.join([*agents_to_remove, *linked])}`, or replace the link with a copy.",
             )
-            for agent_id in agents_to_remove
-            if agent_id in entry.agents
-        ]
-    except UnsafePathError as e:
+    except (PlacementError, UnsafePathError) as e:
         output.error(str(e), cause=e.cause, fix=e.fix)
         return 1
 
     for placement_path in placement_paths:
-        if dry_run:
-            output.would(f"remove placement {placement_path}")
+        off = parking.is_off(placement_path)
+        if parking.location(placement_path) in kept:
+            output.info(f"Kept {placement_path}, because other agents still use it")
+        elif not off and not os.path.lexists(placement_path):
+            output.dim(f"  Placement already gone: {placement_path}")
+        elif dry_run:
+            output.would(f"remove placement {placement_path}{' (off)' if off else ''}")
         else:
-            if placement_path.is_symlink():
-                placement_path.unlink()
-                output.success(f"Removed placement: {placement_path}")
-            elif placement_path.exists():
-                shutil.rmtree(placement_path)
-                output.success(f"Removed placement: {placement_path}")
-            else:
-                output.dim(f"  Placement already gone: {placement_path}")
+            output.success(f"Removed placement: {parking.delete(placement_path)}")
 
     if dry_run:
         return 0

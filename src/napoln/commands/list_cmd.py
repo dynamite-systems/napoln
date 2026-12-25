@@ -6,8 +6,9 @@ from pathlib import Path
 
 import typer
 from napoln import output
-from napoln.core import manifest
+from napoln.core import manifest, parking
 from napoln.core.home import NAPOLN_DIR, get_napoln_home
+from napoln.errors import UnsafePathError
 
 
 def _abbreviate_path(path: str, home: str) -> str:
@@ -90,10 +91,21 @@ def _abbreviate_source(source: str) -> str:
     return source
 
 
+def _off_agents(name: str, entry: manifest.SkillEntry, project_root: Path | None) -> list[str]:
+    """Return the agents a skill is off for. An unsafe entry counts as on."""
+    scope = "global" if project_root is None else "project"
+    try:
+        paths = parking.placement_paths(name, entry, Path.home(), scope, project_root)
+        return parking.off_agents(paths)
+    except UnsafePathError:
+        return []
+
+
 def _print_skills(
     mf: manifest.Manifest,
     label: str,
     show_paths: bool = False,
+    project_root: Path | None = None,
 ) -> None:
     """Print skills from a manifest under a section label."""
     if not mf.skills:
@@ -139,6 +151,12 @@ def _print_skills(
                 dirs = _get_agent_dirs(entry, home)
                 suffix = f"  → {', '.join(dirs)}"
 
+        off = _off_agents(name, entry, project_root)
+        if off:
+            suffix += "  off"
+            if len(off) < len(entry.agents):
+                suffix += f" for {parking.agent_names(off)}"
+
         typer.echo(
             typer.style(name_col, bold=True)
             + typer.style(ver_col, fg=typer.colors.BRIGHT_BLACK)
@@ -147,43 +165,36 @@ def _print_skills(
         )
 
 
+def _build_scope_json(mf: manifest.Manifest, project_root: Path | None) -> dict:
+    """Build JSON output for the skills in one manifest."""
+    data: dict = {}
+    for name, entry in sorted(mf.skills.items()):
+        off = _off_agents(name, entry, project_root)
+        data[name] = {
+            "version": entry.version,
+            "source": entry.source,
+            "agents": {
+                agent_id: {
+                    "path": placement.path,
+                    "link_mode": placement.link_mode,
+                    "off": agent_id in off,
+                }
+                for agent_id, placement in entry.agents.items()
+            },
+        }
+    return data
+
+
 def _build_json(
     global_mf: manifest.Manifest | None,
     project_mf: manifest.Manifest | None,
 ) -> dict:
     """Build JSON output for installed skills."""
     data: dict = {}
-
     if global_mf is not None:
-        data["global"] = {}
-        for name, entry in sorted(global_mf.skills.items()):
-            agents_data = {}
-            for agent_id, placement in entry.agents.items():
-                agents_data[agent_id] = {
-                    "path": placement.path,
-                    "link_mode": placement.link_mode,
-                }
-            data["global"][name] = {
-                "version": entry.version,
-                "source": entry.source,
-                "agents": agents_data,
-            }
-
+        data["global"] = _build_scope_json(global_mf, None)
     if project_mf is not None:
-        data["project"] = {}
-        for name, entry in sorted(project_mf.skills.items()):
-            agents_data = {}
-            for agent_id, placement in entry.agents.items():
-                agents_data[agent_id] = {
-                    "path": placement.path,
-                    "link_mode": placement.link_mode,
-                }
-            data["project"][name] = {
-                "version": entry.version,
-                "source": entry.source,
-                "agents": agents_data,
-            }
-
+        data["project"] = _build_scope_json(project_mf, Path.cwd())
     return data
 
 
@@ -229,7 +240,7 @@ def run_list(
             typer.echo()  # blank line between sections
         cwd_short = _abbreviate_path(str(Path.cwd()), str(Path.home()))
         project_label = f"Project ({cwd_short})"
-        _print_skills(project_mf, project_label, show_paths=show_paths)
+        _print_skills(project_mf, project_label, show_paths=show_paths, project_root=Path.cwd())
         has_any = True
 
     if not has_any:

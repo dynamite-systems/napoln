@@ -7,7 +7,7 @@ from typing import cast
 
 from napoln import output
 from napoln.core import agents as agents_mod
-from napoln.core import linker, manifest, store, validator
+from napoln.core import linker, manifest, parking, store, validator
 from napoln.core.home import ensure_napoln_dirs, get_napoln_home
 from napoln.core.naming import resolve_install_id
 from napoln.core.resolver import (
@@ -238,6 +238,8 @@ def _install_bootstrap_skill(
     placements_map = agents_mod.deduplicate_placements(
         agent_configs, "napoln-manage", home, scope, project_root
     )
+    if any(parking.is_off(target_path) for target_path in placements_map):
+        return
     agent_placements: dict[str, manifest.AgentPlacement] = {}
 
     for target_path, path_agents in placements_map.items():
@@ -295,6 +297,18 @@ def _install_single_skill(
         return 1
     install_id: str = resolution.install_id
 
+    try:
+        off = (
+            parking.off_agents(
+                parking.placement_paths(install_id, resolution.existing, home, scope, project_root)
+            )
+            if resolution.existing is not None
+            else []
+        )
+    except UnsafePathError as e:
+        output.error(str(e), cause=e.cause, fix=e.fix)
+        return 1
+
     if resolution.existing is not None:
         if (
             resolution.existing.source == resolved.source_id
@@ -302,7 +316,18 @@ def _install_single_skill(
             and resolution.existing.store_hash
         ):
             output.info(f"'{install_id}' v{version} is already installed.")
+            if off:
+                output.info(
+                    f"It is off for {parking.agent_names(off)}. "
+                    f"{parking.on_hint(install_id, scope)}"
+                )
             return 0
+        if off:
+            output.error(
+                f"'{install_id}' is already installed and is off for {parking.agent_names(off)}",
+                fix=parking.on_hint(install_id, scope),
+            )
+            return 1
     elif resolution.collision_with is not None:
         output.info(
             f"Skill name collision detected. "
@@ -316,6 +341,14 @@ def _install_single_skill(
         placements_map = agents_mod.deduplicate_placements(
             agent_configs, install_id, home, scope, project_root
         )
+        for target_path in placements_map:
+            if parking.is_off(target_path):
+                output.error(
+                    f"A copy of '{install_id}' that was turned off is still at "
+                    f"{parking.parked_path(target_path)}",
+                    fix="Move or delete it, then run the command again.",
+                )
+                return 1
     except UnsafePathError as e:
         output.error(str(e), cause=e.cause, fix=e.fix)
         return 1

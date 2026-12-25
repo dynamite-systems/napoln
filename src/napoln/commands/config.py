@@ -10,9 +10,9 @@ import tomli_w
 
 from napoln import output
 from napoln.core import agents as agents_mod
-from napoln.core import manifest, store
+from napoln.core import manifest, parking, store
 from napoln.core.home import NAPOLN_DIR, get_napoln_home
-from napoln.errors import UnsafePathError
+from napoln.errors import PlacementError, UnsafePathError
 
 
 # ─── config (bare) ───────────────────────────────────────────────────────────
@@ -190,8 +190,27 @@ def run_config_doctor(
 
     # Check 3: Placement validity
     missing_placements = 0
+    off_conflicts = 0
+    off_skills: set[str] = set()
     for name, paths in placements.items():
         for agent_id, placement_path in paths.items():
+            try:
+                if parking.is_off(placement_path):
+                    off_skills.add(name)
+                    parking.check_no_conflict(placement_path)
+                    continue
+            except (PlacementError, UnsafePathError) as e:
+                output.error(str(e), cause=e.cause, fix=e.fix)
+                off_conflicts += 1
+                issues.append(
+                    {
+                        "check": "off_conflict",
+                        "skill": name,
+                        "agent": agent_id,
+                        "message": f"{e}: {e.cause}",
+                    }
+                )
+                continue
             if not placement_path.exists():
                 missing_placements += 1
                 issues.append(
@@ -203,11 +222,16 @@ def run_config_doctor(
                         "message": f"Placement missing: {placement_path}",
                     }
                 )
-    if missing_placements == 0:
+    if missing_placements == 0 and off_conflicts == 0:
         output.success("Placement validity (all manifested placements exist on disk)")
         checks_passed += 1
     else:
-        output.error(f"Placement validity: {missing_placements} missing placements")
+        output.error(
+            f"Placement validity: {missing_placements} missing placements, "
+            f"{off_conflicts} conflicts with skills that are off"
+        )
+    if off_skills:
+        output.info(f"{len(off_skills)} skill(s) off: {', '.join(sorted(off_skills))}")
 
     # Check 4: Provenance files
     provenance_issues = 0

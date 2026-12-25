@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import cast
 
 from napoln import output
-from napoln.core import linker, manifest, merger, store
+from napoln.core import linker, manifest, merger, parking, store
 from napoln.core.home import get_napoln_home
 from napoln.core.resolver import (
     ParsedSource,
@@ -84,6 +84,7 @@ def run_upgrade(
             scope,
             project_root,
             allow_outside_sources,
+            named=name is not None,
         )
         if code > exit_code:
             exit_code = code
@@ -108,10 +109,25 @@ def _upgrade_skill(
     scope: str,
     project_root: Path | None,
     allow_outside_sources: bool = False,
+    named: bool = False,
 ) -> int:
-    """Upgrade a single skill. Returns exit code."""
+    """Upgrade a single skill. Returns exit code.
+
+    A skill that is off for any agent is skipped, because the manifest holds
+    one version for all of them. That is an error if the user named the skill.
+    """
     try:
         placement_paths = manifest.check_entry(skill_name, entry, home, scope, project_root)
+        off = parking.off_agents(placement_paths)
+        if off:
+            message = (
+                f"'{skill_name}' is off for {parking.agent_names(off)}, so it was not upgraded"
+            )
+            if named:
+                output.error(message, fix=parking.on_hint(skill_name, scope))
+                return 1
+            output.info(message)
+            return 0
         outside = None
         if scope == "project" and project_root is not None:
             outside = check_project_source(
