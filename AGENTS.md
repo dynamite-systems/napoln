@@ -11,7 +11,7 @@ napoln is a package manager for agent skills. Python 3.11+, built with uv and ha
 Key directories:
 - `src/napoln/core/` — Core logic (no CLI dependency)
 - `src/napoln/commands/` — One module per CLI command
-- `src/napoln/cli.py` — Typer entry point (7 commands)
+- `src/napoln/cli.py` — Typer entry point
 - `tests/unit/` — Parametrized unit tests per core module
 - `tests/integration/` — CLI tests via typer.testing.CliRunner
 - `tests/steps/` — BDD step definitions
@@ -43,7 +43,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for full project layout, test organizati
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) for design decisions. Key points:
 
-- **7 CLI commands**: `add`, `remove`, `upgrade`, `list`, `install`, `init`, `config`
+- **11 CLI commands**: `add`, `remove`, `upgrade`, `list`, `install`, `enable`, `off`, `on`, `init`, `setup`, `config`
 - **Reflink-first placement.** Copy-on-write where supported, full copy fallback. No hardlinks (skills are mutable).
 - **Content-addressed store** at `~/.napoln/store/{name}/{version}-{hash}/`. Immutable after write.
 - **Three-way merge on upgrade** using `git merge-file` with `difflib` fallback.
@@ -65,11 +65,11 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) for design decisions. Key points:
 
 ## CLI Design
 
-The CLI has 7 top-level commands. No completion flags in help output. Common short flags:
+The CLI has 11 top-level commands. No completion flags in help output. Common short flags:
 
 | Flag | Meaning | Available on |
 |------|---------|-------------|
-| `-p` | Project scope | add, remove, upgrade, list, install, config doctor |
+| `-p` | Project scope | add, remove, upgrade, list, install, enable, off, on, config doctor |
 | `-g` | Global only | list, install |
 | `-a` | Install all skills | add |
 | `-s` | Select specific skill | add |

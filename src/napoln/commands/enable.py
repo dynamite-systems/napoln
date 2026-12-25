@@ -7,7 +7,7 @@ from typing import cast
 
 from napoln import output
 from napoln.core import agents as agents_mod
-from napoln.core import linker, manifest, resolver
+from napoln.core import linker, manifest, parking, resolver
 from napoln.core.home import get_napoln_home
 from napoln.errors import NapolnError, PlacementError, UnsafePathError
 from napoln.prompts import SkillChoice, pick_agents, pick_skills
@@ -60,6 +60,18 @@ def _place_skill_for_agent(
         Link mode on success, None on failure.
     """
     base = project_root if scope == "project" else None
+    try:
+        paths = parking.placement_paths(skill_name, skill_entry, home, scope, project_root)
+        off = parking.off_agents(paths)
+        all_off = bool(off) and len(off) == len(paths)
+        if all_off or parking.is_off(
+            agent_config.skill_path(home, skill_name, scope, project_root)
+        ):
+            output.error(f"'{skill_name}' is off", fix=parking.on_hint(skill_name, scope))
+            return None
+    except UnsafePathError as e:
+        output.error(str(e), cause=e.cause, fix=e.fix)
+        return None
     if base is not None:
         try:
             manifest.check_entry(skill_name, skill_entry, home, scope, base)
@@ -132,7 +144,9 @@ def run_enable(
         for aid in agent_ids:
             if aid not in agents_mod.AGENTS:
                 output.error(
-                    f"Unknown agent: {aid}. Available: {', '.join(agents_mod.AGENTS.keys())}"
+                    f"Unknown agent: {aid}. Available: {', '.join(agents_mod.AGENTS.keys())}",
+                    fix="`enable` adds installed skills to an agent. "
+                    f"To turn a skill back on, use `napoln on {aid}`.",
                 )
                 return 1
         target_agents = [agents_mod.AGENTS[aid] for aid in agent_ids]

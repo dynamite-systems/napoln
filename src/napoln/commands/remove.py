@@ -6,11 +6,11 @@ import shutil
 from pathlib import Path
 
 from napoln import output
-from napoln.core import manifest
+from napoln.core import manifest, parking
 from napoln.core.agents import check_placement_path
 from napoln.core.home import get_napoln_home
 from napoln.core.resolver import normalize_source_for_match
-from napoln.errors import UnsafePathError
+from napoln.errors import PlacementError, UnsafePathError
 
 
 def _resolve_from_source(
@@ -139,11 +139,33 @@ def _remove_single(
             for agent_id in agents_to_remove
             if agent_id in entry.agents
         ]
-    except UnsafePathError as e:
+        for placement_path in placement_paths:
+            parking.check_no_conflict(placement_path)
+        off_paths = {parking.location(p): p for p in placement_paths if parking.is_off(p)}
+        kept = {
+            parking.location(path)
+            for agent_id, path in parking.placement_paths(
+                name, entry, Path.home(), scope, project_root
+            ).items()
+            if agent_id not in agents_to_remove
+        }
+    except (PlacementError, UnsafePathError) as e:
         output.error(str(e), cause=e.cause, fix=e.fix)
         return 1
 
+    for location, placement_path in off_paths.items():
+        parked = parking.parked_path(placement_path)
+        if location in kept:
+            output.info(f"Kept {parked} for the other agents that share it")
+        elif dry_run:
+            output.would(f"remove {parked}, which is off")
+        else:
+            parking.delete_parked(placement_path)
+            output.success(f"Removed placement that was off: {parked}")
+
     for placement_path in placement_paths:
+        if parking.location(placement_path) in off_paths:
+            continue
         if dry_run:
             output.would(f"remove placement {placement_path}")
         else:

@@ -159,11 +159,14 @@ def ensure_within(root: Path, path: Path, what: str, *, allow_root: bool = False
     return path
 
 
-def check_child_path(path: Path, roots: list[Path], name: str, what: str, fix: str = "") -> Path:
+def check_child_path(
+    path: Path, roots: list[Path], name: str, what: str, fix: str = "", follow: bool = True
+) -> Path:
     """Return path if it is `<root>/<name>` for one of roots.
 
     The parent must resolve to one of roots, and if path is a symlink it must
-    resolve inside that same root.
+    resolve inside that same root. With follow=False, the last check is
+    skipped; use it only when path itself is moved and never read through.
 
     Raises:
         UnsafePathError: If the last component is not name, the parent does not
@@ -182,6 +185,8 @@ def check_child_path(path: Path, roots: list[Path], name: str, what: str, fix: s
             cause="it is not inside a known agent skills directory for this scope",
             fix=fix,
         )
+    if not follow:
+        return path
     resolved = _resolve(path, what)
     if resolved == parent or not resolved.is_relative_to(parent):
         raise UnsafePathError(

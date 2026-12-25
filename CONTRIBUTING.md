@@ -20,7 +20,7 @@ just check       # or: uv run ruff check src/ tests/ && uv run pytest
 
 ```
 src/napoln/
-├── cli.py              # Typer CLI entry point (7 commands)
+├── cli.py              # Typer CLI entry point
 ├── errors.py           # Error types
 ├── output.py           # Terminal output formatting
 ├── prompts.py          # Interactive skill picker (questionary)
@@ -31,6 +31,7 @@ src/napoln/
 │   ├── list_cmd.py
 │   ├── install.py
 │   ├── init.py
+│   ├── switch.py       # The off and on commands
 │   └── config.py       # Also contains doctor and gc subcommands
 ├── core/               # Core logic (no CLI dependency)
 │   ├── agents.py       # Agent detection, path configuration
@@ -38,6 +39,7 @@ src/napoln/
 │   ├── linker.py       # Reflink/copy placement
 │   ├── manifest.py     # Manifest TOML read/write
 │   ├── merger.py       # Three-way merge (git merge-file + fallback)
+│   ├── parking.py      # Moves placements out of agents' sight and back
 │   ├── resolver.py     # Source resolution (git, local, registry)
 │   ├── safepath.py     # Checks names, versions, and paths before use
 │   ├── store.py        # Content-addressed store

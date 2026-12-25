@@ -27,12 +27,20 @@ class AgentConfig:
     display_name: str
     global_skill_dir: str  # Relative to home, e.g. ".claude/skills"
     project_skill_dir: str  # Relative to project root, e.g. ".claude/skills"
+    extra_global_dirs: tuple[str, ...] = ()  # Other global dirs the agent reads
+    extra_project_dirs: tuple[str, ...] = ()  # Other project dirs the agent reads
 
     def global_path(self, home: Path) -> Path:
         return home / self.global_skill_dir
 
     def project_path(self, project_root: Path) -> Path:
         return project_root / self.project_skill_dir
+
+    def read_dirs(self, scope: str) -> list[str]:
+        """Return every skills directory the agent reads by default for a scope."""
+        if scope == "project":
+            return [self.project_skill_dir, *self.extra_project_dirs]
+        return [self.global_skill_dir, *self.extra_global_dirs]
 
     def skills_dir(
         self, home: Path, scope: str = "global", project_root: Path | None = None
@@ -75,30 +83,39 @@ AGENTS: dict[str, AgentConfig] = {
         display_name="Gemini CLI",
         global_skill_dir=".agents/skills",
         project_skill_dir=".agents/skills",
+        extra_global_dirs=(".gemini/skills",),
+        extra_project_dirs=(".gemini/skills",),
     ),
     "pi": AgentConfig(
         id="pi",
         display_name="pi",
         global_skill_dir=".agents/skills",
         project_skill_dir=".agents/skills",
+        extra_global_dirs=(".pi/agent/skills",),
+        extra_project_dirs=(".pi/skills",),
     ),
     "codex": AgentConfig(
         id="codex",
         display_name="Codex",
         global_skill_dir=".agents/skills",
         project_skill_dir=".agents/skills",
+        extra_global_dirs=(".codex/skills",),
+        extra_project_dirs=(".codex/skills",),
     ),
     "cursor": AgentConfig(
         id="cursor",
         display_name="Cursor",
         global_skill_dir=".cursor/skills",
         project_skill_dir=".agents/skills",
+        extra_global_dirs=(".agents/skills", ".claude/skills", ".codex/skills"),
+        extra_project_dirs=(".cursor/skills", ".claude/skills", ".codex/skills"),
     ),
     "hermes": AgentConfig(
         id="hermes",
         display_name="Hermes",
         global_skill_dir=".hermes/skills",
         project_skill_dir=".hermes/skills",
+        extra_project_dirs=(".agents/skills",),
     ),
 }
 
@@ -260,13 +277,15 @@ def check_placement_path(
     home: Path,
     scope: str = "global",
     project_root: Path | None = None,
+    follow: bool = True,
 ) -> Path:
     """Return a manifest placement path after checking where it points.
 
     The path must be `<skills dir>/<install_id>`, where the skills dir belongs
     to a known agent for the manifest's scope. A project manifest is part of
     the project's repository, so its paths are not trusted. Relative paths in
-    a project manifest are relative to the project root.
+    a project manifest are relative to the project root. With follow=False,
+    a placement that is itself a symlink may point anywhere.
 
     Returns:
         The placement path, absolute for project scope.
@@ -298,7 +317,7 @@ def check_placement_path(
             continue
         if root not in roots:
             roots.append(root)
-    return check_child_path(expanded, roots, install_id, what, fix)
+    return check_child_path(expanded, roots, install_id, what, fix, follow)
 
 
 def _relative_placement_fix(path: Path, install_id: str) -> str:

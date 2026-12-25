@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from napoln import output
-from napoln.core import linker, manifest, resolver
+from napoln.core import linker, manifest, parking, resolver
 from napoln.core.home import NAPOLN_DIR, get_napoln_home
 from napoln.errors import ManifestError, NapolnError, PlacementError, UnsafePathError
 
@@ -33,6 +33,12 @@ def _sync_manifest(
     for skill_name, entry in sorted(mf.skills.items()):
         try:
             placement_paths = manifest.check_entry(skill_name, entry, home, scope, project_root)
+            off = parking.off_agents(placement_paths)
+            if off:
+                output.info(f"'{skill_name}' is off for {parking.agent_names(off)}; left off")
+                placement_paths = {a: p for a, p in placement_paths.items() if a not in off}
+                if not placement_paths:
+                    continue
             outside = None
             if scope == "project" and project_root is not None:
                 outside = resolver.check_project_source(
