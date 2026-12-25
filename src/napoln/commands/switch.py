@@ -130,9 +130,17 @@ def _switch(
         output.info(f"'{name}' is already {word} for {parking.agent_names(selected)}")
         return 0
 
-    _check_other_agents(
-        name, paths, selected, set(moves), scope, project_root, turn_on, bool(agent_ids)
-    )
+    readers = parking.find_readers(name, home, scope, project_root)
+    _check_other_agents(name, paths, selected, readers, scope, turn_on)
+    if turn_on:
+        _check_link_targets(name, paths, selected, set(moves))
+    if agent_ids:
+        untracked = [
+            a for a in readers if a not in paths and parking.view_changes(readers[a], set(moves))
+        ]
+        if untracked:
+            output.info(f"This folder is also read by {parking.agent_names(untracked)}")
+    still_visible = {} if turn_on else _find_visible(name, selected, set(moves), project_root)
 
     for path in moves.values():
         if dry_run:
@@ -144,103 +152,67 @@ def _switch(
     if not dry_run:
         output.success(f"Turned {word} '{name}' for {parking.agent_names(selected)}")
 
-    if turn_on:
-        return 0
-    return _warn_still_visible(name, selected, set(moves), project_root)
+    for path, seen_by in still_visible.items():
+        output.warning(f"{parking.agent_names(seen_by)} can still see '{name}' at {path}")
+    return 2 if still_visible else 0
 
 
 def _check_other_agents(
     name: str,
     paths: dict[str, Path],
     selected: list[str],
-    moved: set[Path],
+    readers: dict[str, list[Path]],
     scope: str,
-    project_root: Path | None,
     turn_on: bool,
-    explicit: bool,
 ) -> None:
-    """Refuse to affect an agent the user did not name, and mention shared folders.
+    """Check that the selected agents can be switched without any others.
 
     Raises:
-        PlacementError: If the skill is installed for another agent that would
-            be affected, or a named agent would still see it elsewhere.
+        PlacementError: If other installed agents must be switched as well.
     """
-    word = "on" if turn_on else "off"
-    readers = parking.find_readers(name, Path.home(), scope, project_root)
-    others = [a for a in readers if a not in selected]
-
-    def refuse(message: str, needed: list[str]) -> PlacementError:
-        flags = f"{' -p' if scope == 'project' else ''} --agents {','.join([*selected, *needed])}"
-        return PlacementError(message, fix=f"Run `napoln {word} {name}{flags}`.")
-
-    affected = []
-    for agent_id in others:
-        if turn_on:
-            changes = any(parking.location(p) in moved for p in readers[agent_id])
-        else:
-            before = parking.still_visible(readers[agent_id], set())
-            changes = bool(before) and not parking.still_visible(readers[agent_id], moved)
-        if changes:
-            affected.append(agent_id)
-
-    sharing = [
-        a
-        for a in paths
-        if a not in selected
-        and (parking.location(paths[a]) in moved or (a in affected and not turn_on))
-    ]
-    if sharing:
-        raise refuse(
-            f"Turning '{name}' {word} for {parking.agent_names(selected)} would also turn it "
-            f"{word} for {parking.agent_names(sharing)}, which uses the same folder",
-            sharing,
+    group = list(selected)
+    while more := parking.agents_to_include(paths, group, readers, turn_on):
+        group += more
+    others = group[len(selected) :]
+    if others:
+        word = "on" if turn_on else "off"
+        flag = " -p" if scope == "project" else ""
+        raise PlacementError(
+            f"'{name}' cannot be turned {word} for {parking.agent_names(selected)} only",
+            cause=f"it shares files with {parking.agent_names(others)}",
+            fix=f"Run `napoln {word} {name}{flag} --agents {','.join(group)}`.",
         )
 
-    if turn_on:
-        for agent_id in selected:
-            target = parking.link_target_off(paths[agent_id])
-            if target is not None and parking.location(target) not in moved:
-                owners = [
-                    a for a in paths if parking.location(paths[a]) == parking.location(target)
-                ]
-                raise refuse(
+
+def _check_link_targets(
+    name: str, paths: dict[str, Path], selected: list[str], moved: set[Path]
+) -> None:
+    """Check that no selected placement is a link to something that stays off.
+
+    Raises:
+        PlacementError: If a link would be turned on without its target.
+    """
+    for agent_id in selected:
+        for target in parking.link_chain(paths[agent_id]):
+            if target not in moved and parking.is_off(target):
+                raise PlacementError(
                     f"'{name}' for {parking.agent_names([agent_id])} is a link to {target}, "
                     "which is off too",
-                    owners,
-                )
-    else:
-        for agent_id in selected:
-            seen = {parking.location(p) for p in parking.still_visible(readers[agent_id], moved)}
-            owners = [a for a in paths if parking.location(paths[a]) in seen]
-            if owners:
-                raise refuse(
-                    f"{parking.agent_names([agent_id])} also reads the copy of '{name}' "
-                    f"installed for {parking.agent_names(owners)}, so it would still see it",
-                    owners,
+                    fix="Turn that skill on first.",
                 )
 
-    untracked = [a for a in affected if a not in sharing]
-    if untracked and explicit:
-        output.info(f"This folder is also read by {parking.agent_names(untracked)}")
 
-
-def _warn_still_visible(
+def _find_visible(
     name: str, selected: list[str], moved: set[Path], project_root: Path | None
-) -> int:
-    """Warn about copies that napoln did not turn off, in either scope.
-
-    Returns:
-        2 if a selected agent can still see the skill, otherwise 0.
-    """
-    root = project_root or Path.cwd()
-    found: dict[Path, tuple[Path, list[str]]] = {}
+) -> dict[Path, list[str]]:
+    """Return copies in either scope that agents will still see, and which agents."""
+    found: dict[Path, list[str]] = {}
     for scope in ("global", "project"):
-        readers = parking.find_readers(name, Path.home(), scope, root)
+        readers = parking.find_readers(name, Path.home(), scope, project_root or Path.cwd())
         for agent_id in selected:
-            for path in parking.still_visible(readers.get(agent_id, []), moved):
-                _, seen_by = found.setdefault(parking.location(path), (path, []))
-                if agent_id not in seen_by:
-                    seen_by.append(agent_id)
-    for path, seen_by in found.values():
-        output.warning(f"{parking.agent_names(seen_by)} can still see '{name}' at {path}")
-    return 2 if found else 0
+            for path in readers.get(agent_id, []):
+                if parking.is_visible(path, moved):
+                    seen_by = found.setdefault(parking.location(path), [])
+                    if agent_id not in seen_by:
+                        seen_by.append(agent_id)
+    return found

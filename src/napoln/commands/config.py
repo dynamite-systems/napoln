@@ -190,6 +190,7 @@ def run_config_doctor(
 
     # Check 3: Placement validity
     missing_placements = 0
+    off_conflicts = 0
     off_skills: set[str] = set()
     for name, paths in placements.items():
         for agent_id, placement_path in paths.items():
@@ -200,6 +201,7 @@ def run_config_doctor(
                     continue
             except (PlacementError, UnsafePathError) as e:
                 output.error(str(e), cause=e.cause, fix=e.fix)
+                off_conflicts += 1
                 issues.append(
                     {
                         "check": "off_conflict",
@@ -220,11 +222,14 @@ def run_config_doctor(
                         "message": f"Placement missing: {placement_path}",
                     }
                 )
-    if missing_placements == 0:
+    if missing_placements == 0 and off_conflicts == 0:
         output.success("Placement validity (all manifested placements exist on disk)")
         checks_passed += 1
     else:
-        output.error(f"Placement validity: {missing_placements} missing placements")
+        output.error(
+            f"Placement validity: {missing_placements} missing placements, "
+            f"{off_conflicts} conflicts with skills that are off"
+        )
     if off_skills:
         output.info(f"{len(off_skills)} skill(s) off: {', '.join(sorted(off_skills))}")
 

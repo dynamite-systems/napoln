@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import stat
+from itertools import combinations
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from click.testing import Result
 from typer.testing import CliRunner
 
 from napoln.cli import app
+from napoln.core.agents import AGENTS
 
 NAME = "my-skill"
 PARKING = ".skills.napoln-off"
@@ -228,7 +230,7 @@ class TestOneAgent:
         env.add("claude-code,cursor")
         result = env.run("off", NAME, "--agents", "cursor")
         assert result.exit_code == 1
-        assert "Cursor also reads" in result.output
+        assert "Claude Code" in result.output
         assert "--agents cursor,claude-code" in result.output
         assert env.cursor.exists()
 
@@ -243,6 +245,76 @@ class TestOneAgent:
         assert result.exit_code == 2
         assert f"Cursor can still see '{NAME}' at {env.shared}" in result.output
         assert (env.shared / "SKILL.md").read_text() == "by hand"
+
+    @pytest.mark.parametrize(
+        ("named", "reader", "flags"),
+        [("claude-code", "cursor", []), ("pi", "hermes", ["-p"])],
+    )
+    def test_on_does_not_show_it_to_an_agent_that_is_off(
+        self, env: Env, named: str, reader: str, flags: list[str]
+    ) -> None:
+        env.add(f"{named},{reader}", *flags)
+        scope = "project" if flags else "global"
+        env.ok("off", NAME, *flags)
+
+        result = env.run("on", NAME, "--agents", named, *flags)
+
+        assert result.exit_code == 1
+        assert f"--agents {named},{reader}" in result.output
+        assert env.off_agents(*flags, scope=scope) == {named: True, reader: True}
+        env.ok("on", NAME, "--agents", f"{named},{reader}", *flags)
+        env.ok("off", NAME, "--agents", f"{named},{reader}", *flags)
+
+    @pytest.mark.parametrize(
+        ("installed", "flags"),
+        [
+            (["claude-code", "pi", "cursor"], []),
+            (["claude-code", "cursor", "hermes"], ["-p"]),
+        ],
+    )
+    def test_off_and_on_undo_each_other_for_any_agents(
+        self, env: Env, installed: list[str], flags: list[str]
+    ) -> None:
+        env.add(",".join(installed), *flags)
+        scope = "project" if flags else "global"
+        base = env.project if flags else env.home
+        groups = [
+            list(group)
+            for size in range(1, len(installed) + 1)
+            for group in combinations(installed, size)
+        ]
+
+        def check_state() -> dict[str, bool]:
+            off = env.off_agents(*flags, scope=scope)
+            for agent_id, is_off in off.items():
+                dirs = AGENTS[agent_id].read_dirs(scope)
+                seen = any((base / d / NAME / "SKILL.md").exists() for d in dirs)
+                assert seen is not is_off, (agent_id, off)
+            return off
+
+        for first in groups:
+            before = check_state()
+            result = env.run("off", NAME, *flags, "--agents", ",".join(first))
+            if result.exit_code == 1:
+                assert check_state() == before
+                command = result.output.split("`napoln ")[1].split("`")[0]
+                assert env.run(*command.split()).exit_code == 0, command
+            hidden = check_state()
+            assert all(hidden[a] for a in first)
+            for second in groups:
+                result = env.run("on", NAME, *flags, "--agents", ",".join(second))
+                after = check_state()
+                changed = [a for a in installed if after[a] != hidden[a]]
+                assert set(changed) <= set(second)
+                if result.exit_code == 1:
+                    assert not changed
+                    command = result.output.split("`napoln ")[1].split("`")[0]
+                    assert env.run(*command.split()).exit_code == 0, command
+                    changed = [a for a in installed if check_state()[a] != hidden[a]]
+                if changed:
+                    env.ok("off", NAME, *flags, "--agents", ",".join(changed))
+                assert check_state() == hidden
+            env.ok("on", NAME, *flags)
 
 
 class TestSymlinks:
@@ -279,8 +351,48 @@ class TestSymlinks:
         env.ok("off", NAME)
         result = env.run("on", NAME, "--agents", "claude-code")
         assert result.exit_code == 1
-        assert "link" in result.output
+        assert "shares files with pi" in result.output
         assert not env.claude.is_symlink()
+
+    @pytest.mark.parametrize("off", [True, False])
+    def test_remove_keeps_the_target_of_another_agents_link(self, env: Env, off: bool) -> None:
+        env.add("claude-code,pi")
+        self.link_claude_skill(env)
+        (env.shared / "SKILL.md").write_text("edit")
+        if off:
+            env.ok("off", NAME)
+
+        result = env.run("remove", NAME, "--agents", "pi")
+
+        assert result.exit_code == 1
+        assert "Claude Code links to that copy" in result.output
+        assert env.off_agents() == {"claude-code": off, "pi": off}
+        if off:
+            env.ok("on", NAME)
+        assert (env.claude / "SKILL.md").read_text() == "edit"
+        if off:
+            env.ok("off", NAME)
+        env.ok("remove", NAME, "--agents", "pi,claude-code")
+        assert visible(env.home) == []
+        assert not env.claude.is_symlink()
+        assert not parked(env.shared).exists()
+
+    def test_link_to_another_skill_that_is_off(self, env: Env, tmp_path: Path) -> None:
+        other = tmp_path / "source" / "other"
+        env.write_source("1.0.0", "Other.", other)
+        env.add("claude-code")
+        env.ok("add", str(other), "--agents", "pi")
+        shutil.rmtree(env.claude)
+        env.claude.symlink_to("../../.agents/skills/other")
+        env.ok("off", NAME, "other")
+
+        result = env.run("on", NAME)
+
+        assert result.exit_code == 1
+        assert f"link to {env.home.resolve()}/.agents/skills/other" in result.output
+        assert "Turn that skill on first" in result.output
+        env.ok("on", "other", NAME)
+        assert "Other." in (env.claude / "SKILL.md").read_text()
 
     def test_linked_skills_folder(self, env: Env) -> None:
         (env.home / ".agents" / "skills").mkdir(parents=True)
@@ -472,6 +584,40 @@ class TestOtherCommands:
         assert not env.shared.exists()
         assert env.off_agents() == {"codex": True}
 
+    def test_remove_for_one_agent_keeps_a_shared_copy(self, env: Env) -> None:
+        env.add("pi,codex")
+        (env.shared / "SKILL.md").write_text("edit")
+        assert "Kept" in env.ok("remove", NAME, "--agents", "pi")
+        assert (env.shared / "SKILL.md").read_text() == "edit"
+        assert env.off_agents() == {"codex": False}
+        env.ok("remove", NAME)
+        assert not env.shared.exists()
+
+    @pytest.mark.parametrize("off", [True, False])
+    def test_remove_a_placement_that_is_a_file(self, env: Env, off: bool) -> None:
+        env.add("claude-code")
+        shutil.rmtree(env.claude)
+        env.claude.write_text("not a folder")
+        if off:
+            env.ok("off", NAME)
+        env.ok("remove", NAME)
+        assert not env.claude.exists()
+        assert not parked(env.claude).exists()
+
+    def test_enable_does_not_show_it_to_an_agent_that_is_off(
+        self, env: Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        env.add("hermes,cursor")
+        env.ok("off", NAME, "--agents", "cursor")
+        monkeypatch.setattr(
+            "napoln.commands.enable.pick_skills",
+            lambda choices: [c for c in choices if c.name == NAME],
+        )
+        result = env.run("enable", "claude-code")
+        assert result.exit_code == 1
+        assert "is off" in result.output
+        assert not env.claude.exists()
+
     def test_doctor(self, env: Env) -> None:
         env.add("claude-code")
         env.ok("off", NAME)
@@ -480,6 +626,7 @@ class TestOtherCommands:
         result = env.run("config", "doctor")
         assert result.exit_code == 1
         assert str(parked(env.claude)) in result.output
+        assert "✓ Placement validity" not in result.output
 
     def test_list_marks_it(self, env: Env) -> None:
         env.add("claude-code,pi")

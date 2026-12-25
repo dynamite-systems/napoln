@@ -64,9 +64,10 @@ def _place_skill_for_agent(
         paths = parking.placement_paths(skill_name, skill_entry, home, scope, project_root)
         off = parking.off_agents(paths)
         all_off = bool(off) and len(off) == len(paths)
-        if all_off or parking.is_off(
-            agent_config.skill_path(home, skill_name, scope, project_root)
-        ):
+        target = agent_config.skill_path(home, skill_name, scope, project_root)
+        readers = parking.find_readers(skill_name, home, scope, project_root)
+        hidden_from = {parking.location(path) for a in off for path in readers[a]}
+        if all_off or parking.is_off(target) or parking.location(target) in hidden_from:
             output.error(f"'{skill_name}' is off", fix=parking.on_hint(skill_name, scope))
             return None
     except UnsafePathError as e:

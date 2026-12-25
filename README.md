@@ -117,8 +117,8 @@ While a skill is off, agents cannot see its name or description. `napoln on` put
 
 - `napoln list` shows which skills are off. `napoln install` leaves them off.
 - `napoln upgrade` skips a skill that is off for any agent. Turn it on to upgrade it.
-- `napoln remove` also deletes the copy that is off.
-- Some agents share a folder. If `--agents` would also change an installed agent that you did not name, napoln stops and shows the command that names them all.
+- `napoln remove` also deletes the copy that is off. With `--agents`, it never deletes files that another installed agent still uses.
+- Some agents read each other's folders. If `--agents` would also change an installed agent that you did not name, napoln stops and shows the command that names them all.
 - If an agent can still see the skill somewhere else, such as a project copy or one you added by hand, `napoln off` prints the path and exits with code 2.
 - If you committed a project's skill folders to git, `napoln off --project` shows up as deleted files. Do not commit that change.
 

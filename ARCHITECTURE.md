@@ -275,9 +275,9 @@ Agents scan their skills directories recursively, so a renamed folder inside one
 
 - **One rename per placement.** The folder itself moves, so edits, file modes, and links are kept, and an interruption leaves each placement either on or off. Running the command again finishes the job. If the rename is not possible, the command fails and the placement stays where it was.
 - **The parked copy is the state.** The manifest does not change, so its format is the same and it cannot disagree with the disk.
-- **Nothing is overwritten.** If something new is at the original path, `on`, `off`, and `remove` stop and name both paths. `config doctor` reports the same conflict.
+- **Nothing is overwritten.** If something new is at the original path, `on`, `off`, and `remove` stop and name both paths. `remove --agents` keeps a folder that another installed agent shares, and refuses if another agent links to it. `config doctor` reports the same conflict.
 - **Symlinks are moved, not followed.** A link that points to another placement is not turned on while its target is off.
-- **Shared folders.** `core/agents.py` lists every directory each agent reads by default. `off` and `on` refuse to change an installed agent that was not named, and `off` warns if a named agent can still see another copy. Directories added in an agent's own settings are not checked.
+- **Shared folders.** `core/agents.py` lists every directory each agent reads by default. `off` and `on` use one rule: they refuse if the change would show the skill to, or hide it from, an installed agent that was not named. `enable` refuses in the same case. `off` warns if a named agent can still see another copy. Directories added in an agent's own settings are not checked.
 - **One version per skill.** `upgrade` skips a skill that is off for any agent, because the manifest holds one version for all of them. `add` and `enable` do not replace a copy that is off.
 - **Projects.** The parking directory contains a `.gitignore` so that parked skills are not committed.
 

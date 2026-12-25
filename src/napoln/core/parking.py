@@ -113,24 +113,62 @@ def find_readers(
     }
 
 
-def still_visible(paths: list[Path], moved: set[Path]) -> list[Path]:
-    """Return the paths that hold a skill after the moved locations are gone."""
+def link_chain(path: Path) -> list[Path]:
+    """Return the location of path and of every link target it leads to.
+
+    Links are followed as if everything that is off were back in place.
+    """
+    chain: list[Path] = []
+    current = location(path)
+    while current not in chain:
+        chain.append(current)
+        held = _held_at(current)
+        if held.is_symlink():
+            current = location(current.parent / os.readlink(held))
+    return chain
+
+
+def is_visible(path: Path, changed: set[Path]) -> bool:
+    """Return True if a skill can be read at path.
+
+    Args:
+        path: Where an agent looks for the skill.
+        changed: Locations to treat as switched, from on to off or off to on.
+    """
+    chain = link_chain(path)
+    if any(_is_hidden(place) != (place in changed) for place in chain):
+        return False
+    return (_held_at(chain[-1]) / "SKILL.md").is_file()
+
+
+def agents_to_include(
+    paths: dict[str, Path], selected: list[str], readers: dict[str, list[Path]], turn_on: bool
+) -> list[str]:
+    """Return the other installed agents that must be switched with the selected ones.
+
+    An agent is included if the switch would change whether it sees the skill,
+    or if a selected agent reads or links to its copy.
+    """
+    changed = {location(paths[a]) for a in selected if is_off(paths[a]) == turn_on}
+    chains = [
+        link_chain(path)
+        for agent_id in selected
+        for path in ([paths[agent_id]] if turn_on else readers[agent_id])
+    ]
+    needed = {place for chain in chains if turn_on or changed.isdisjoint(chain) for place in chain}
     return [
-        path
-        for path in paths
-        if (path / "SKILL.md").is_file()
-        and location(path) not in moved
-        and path.resolve() not in moved
+        agent_id
+        for agent_id, path in paths.items()
+        if agent_id not in selected
+        and is_off(path) == turn_on
+        and (location(path) in changed | needed or view_changes(readers[agent_id], changed))
     ]
 
 
-def link_target_off(placement: Path) -> Path | None:
-    """Return the target of a parked symlink if the target is off as well."""
-    parked = parked_path(placement)
-    if not parked.is_symlink():
-        return None
-    target = placement.parent.resolve() / os.readlink(parked)
-    return target if not target.exists() and is_off(target) else None
+def view_changes(paths: list[Path], changed: set[Path]) -> bool:
+    """Return True if an agent reading paths would gain or lose the skill."""
+    before = any(is_visible(path, set()) for path in paths)
+    return before != any(is_visible(path, changed) for path in paths)
 
 
 def turn_off(placement: Path) -> None:
@@ -168,15 +206,24 @@ def turn_on(placement: Path) -> None:
     _remove_if_empty(parked.parent)
 
 
-def delete_parked(placement: Path) -> Path:
-    """Delete a parked placement and return the path it was deleted from."""
-    parked = parked_path(placement)
-    if parked.is_symlink():
-        parked.unlink()
+def delete(placement: Path) -> Path:
+    """Delete a placement, on or off, and return the path it was deleted from."""
+    held = parked_path(placement) if is_off(placement) else placement
+    if held.is_symlink() or not held.is_dir():
+        held.unlink()
     else:
-        shutil.rmtree(parked)
-    _remove_if_empty(parked.parent)
-    return parked
+        shutil.rmtree(held)
+    if held != placement:
+        _remove_if_empty(held.parent)
+    return held
+
+
+def _is_hidden(place: Path) -> bool:
+    return is_off(place) and not os.path.lexists(place)
+
+
+def _held_at(place: Path) -> Path:
+    return parked_path(place) if _is_hidden(place) else place
 
 
 def _move(src: Path, dst: Path) -> None:
