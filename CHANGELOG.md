@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.16](https://github.com/dynamite-systems/napoln/compare/v0.2.15...v0.2.16) (2026-12-25)
+
+
+### Features
+
+* turn installed skills off and on ([#147](https://github.com/dynamite-systems/napoln/issues/147)) ([41e6a9b](https://github.com/dynamite-systems/napoln/commit/41e6a9bead1d41a14280977d15f422a11dedbc85)), closes [#146](https://github.com/dynamite-systems/napoln/issues/146)
+
 ## [0.2.15](https://github.com/dynamite-systems/napoln/compare/v0.2.14...v0.2.15) (2026-12-06)
 
 
