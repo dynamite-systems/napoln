@@ -592,6 +592,13 @@ class TestResolveGitSubdirectory:
         with pytest.raises(ResolverError, match=message):
             resolver.resolve_git(self._parsed(path), bundle_cache, skill_filter=skill_filter)
 
+    def test_wrong_name_lists_available_skills(self, bundle_cache):
+        with pytest.raises(ResolverError) as exc:
+            resolver.resolve_git(self._parsed("bundle-a/skills"), bundle_cache, skill_filter="nope")
+
+        assert exc.value.fix == "Available skills: alpha, beta."
+        assert "napoln list" not in str(exc.value.fix)
+
 
 class TestResolveGitLatestTagFallback:
     """resolve_git falls back to the default branch when the latest tag has no skills."""
