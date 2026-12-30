@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 
@@ -92,3 +94,21 @@ def test_ensure_stored_refetches_missing_skill(skill_builder, napoln_home):
     result = ensure_stored("my-skill", "1.0.0", "deadbeef", str(skill_dir), napoln_home)
     assert (result / "SKILL.md").exists()
     assert napoln_home / "store" in result.parents
+
+
+@pytest.mark.parametrize("version", ["1.2.3", "0.0.0+abcdef0"])
+def test_keep_literal_tag(version: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from napoln.core import resolver
+
+    refs = {f"refs/tags/{version}", f"refs/tags/v{version}"}
+    monkeypatch.setattr(resolver, "_has_ref", lambda repo, name: name in refs)
+    assert resolver._restore_ref(tmp_path, version) == version
+
+
+def test_missing_tag_does_not_roll_forward(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from napoln.core import resolver
+    from napoln.errors import ResolverError
+
+    monkeypatch.setattr(resolver, "_has_ref", lambda repo, name: name == "refs/tags/v1.2.4")
+    with pytest.raises(ResolverError):
+        resolver._restore_ref(tmp_path, "1.2.3")

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import yaml
 
+from napoln.core.hasher import hash_skill
 from napoln.core.safepath import (
     MAX_VERSION_LENGTH,
     check_component,
@@ -338,6 +339,8 @@ def resolve_git(
     cache_dir: Path,
     skill_filter: str | None = None,
     installed_ref: str = "",
+    *,
+    restore_hash: str | None = None,
 ) -> ResolvedSource | list[ResolvedSource]:
     """Resolve a git source by cloning the repo.
 
@@ -349,6 +352,7 @@ def resolve_git(
         installed_ref: Version the skill is currently installed at. When
                        parsed.version is empty and this names a branch, the
                        branch is followed instead of the latest tag.
+        restore_hash: Verify a normalized manifest version against this saved hash.
 
     Returns:
         ResolvedSource or list of ResolvedSource for multi-skill repos.
@@ -405,12 +409,23 @@ def resolve_git(
     latest_tag = ""
     if not ref:
         ref = latest_tag = _resolve_latest_version(clone_dir)
+    # Keep the manifest version for the store key. Only the checkout needs the Git ref.
+    restore_ref = _restore_ref(clone_dir, ref) if parsed.version and restore_hash else None
     if ref:
-        _checkout(clone_dir, ref, repo_url)
+        _checkout(clone_dir, restore_ref or ref, repo_url)
+    if restore_ref and ref == f"{DEFAULT_VERSION}+{restore_ref}":
+        # A branch with the same name as the short hash can win Git's ref lookup.
+        if not _get_head_short_hash(clone_dir, len(restore_ref)).startswith(restore_ref):
+            raise ResolverError(f"Restored Git commit does not match {ref}")
 
     source_id = f"{parsed.host}/{parsed.owner}/{parsed.repo}"
     try:
-        return _resolve_checkout(clone_dir, parsed, ref, source_id, skill_filter)
+        result = _resolve_checkout(clone_dir, parsed, ref, source_id, skill_filter)
+        if restore_ref and (
+            isinstance(result, list) or hash_skill(result.skill_dir) != restore_hash
+        ):
+            raise ResolverError(f"Restored Git source does not match the manifest for {source_id}")
+        return result
     except MultipleSkillsError:
         raise
     except ResolverError:
@@ -432,6 +447,22 @@ def resolve_git(
         except MultipleSkillsError as e:
             e.notice = notice
             raise
+
+
+def _restore_ref(repo_dir: Path, version: str) -> str | None:
+    """Choose a ref for normalized versions. Leave other Git versions alone."""
+    commit = re.fullmatch(r"0\.0\.0\+([0-9a-f]{7,64})", version)
+    if not commit and (version.startswith("v") or not _SEMVER_TAG.fullmatch(version)):
+        return None
+    for prefix in ("refs/tags/", "refs/heads/", "refs/remotes/origin/"):
+        if _has_ref(repo_dir, prefix + version):
+            return version
+    if commit:
+        return commit.group(1)
+    tag = f"refs/tags/v{version}"
+    if _has_ref(repo_dir, tag):
+        return tag
+    raise ResolverError(f"Could not find the Git ref for {version}")
 
 
 def _checkout(clone_dir: Path, ref: str, repo_url: str) -> None:
@@ -562,11 +593,11 @@ def _has_ref(repo_dir: Path, refname: str) -> bool:
     return result.returncode == 0
 
 
-def _get_head_short_hash(repo_dir: Path) -> str:
+def _get_head_short_hash(repo_dir: Path, length: int = 7) -> str:
     """Get the short commit hash of HEAD."""
     try:
         result = subprocess.run(
-            ["git", "rev-parse", "--short=7", "HEAD"],
+            ["git", "rev-parse", f"--short={length}", "HEAD"],
             cwd=str(repo_dir),
             capture_output=True,
             text=True,
@@ -886,10 +917,13 @@ def resolve_and_store(
     napoln_home: Path,
     version_constraint: str | None = None,
     base: Path | None = None,
+    *,
+    restore_hash: str | None = None,
 ) -> tuple[Path, str]:
     """Resolve a source and store the skill. Returns (store_path, content_hash).
 
     Handles local paths, git sources, and the special "bundled" source.
+    For Git restores, check normalized versions against the manifest hash.
     Relative local paths are relative to base, or the current directory.
     Raises ResolverError, StoreError, or UnsafePathError on failure.
     """
@@ -910,7 +944,7 @@ def resolve_and_store(
             parsed.version = version_constraint
         cache_dir = napoln_home / "cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        git_result = resolve_git(parsed, cache_dir)
+        git_result = resolve_git(parsed, cache_dir, restore_hash=restore_hash)
         if isinstance(git_result, ResolvedSource):
             resolved = git_result
         else:
@@ -944,6 +978,11 @@ def ensure_stored(
         return store_path
 
     store_path, _ = resolve_and_store(
-        source, skill_name, napoln_home, version_constraint=version, base=base
+        source,
+        skill_name,
+        napoln_home,
+        version_constraint=version,
+        base=base,
+        restore_hash=store_hash,
     )
     return store_path

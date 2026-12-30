@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
+import tomllib
 
 import tomli_w
+from pytest import MonkeyPatch
 from pytest_bdd import given, parsers, scenario, then, when
 from typer.testing import CliRunner
 
@@ -29,6 +32,21 @@ def test_install_dry_run():
 
 @scenario("../features/sync.feature", "Install restores skills from project manifest")
 def test_install_restore_from_manifest():
+    pass
+
+
+@scenario("../features/sync.feature", "Restore the selected skill after the upstream has changed")
+def test_restore_git_version() -> None:
+    pass
+
+
+@scenario("../features/sync.feature", "Reject a changed tag or a conflicting literal ref")
+def test_restore_moved_tag() -> None:
+    pass
+
+
+@scenario("../features/sync.feature", "Reject a remote branch that shadows a saved commit")
+def test_restore_shadowed_commit() -> None:
     pass
 
 
@@ -104,6 +122,71 @@ def project_manifest_with_skill(
     env._project_skill_placement = skill_placement
 
 
+@given(parsers.parse('I added a project skill before the next commit after "{tag}"'))
+def add_git_skill(
+    env: NapolnTestEnv, tag: str, cli_runner: CliRunner, monkeypatch: MonkeyPatch
+) -> None:
+    project = env.tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    cache = env.napoln_home / "cache"
+    repo = cache / "owner-repo"
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=repo,
+            env=env.env_vars,
+            check=True,
+            capture_output=True,
+        )
+
+    for name in ("alpha", "beta"):
+        folder = repo / "skills" / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Demo\n---\nOriginal\n")
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-qm", "original")
+    git("commit", "--allow-empty", "-qm", "same skills in a distinct commit")
+    git("tag", tag)
+    (cache / ".owner-repo.last-fetch").touch()
+    args = ["add", "owner/repo/skills", "--skill", "alpha", "--project", "--agents", "claude-code"]
+    result = cli_runner.invoke(app, args, env=env.env_vars)
+    assert result.exit_code == 0, result.output
+    env._project_skill_placement = project / ".claude" / "skills" / "alpha"
+    shutil.rmtree(env._project_skill_placement)
+    (repo / "skills" / "alpha" / "SKILL.md").write_text("Newer\n")
+    git("commit", "-qam", "newer")
+
+
+@given(parsers.parse('the upstream tag "{tag}" now points to the new commit'))
+def move_tag(env: NapolnTestEnv, tag: str) -> None:
+    subprocess.run(
+        ["git", "tag", "-f", tag],
+        cwd=env.napoln_home / "cache" / "owner-repo",
+        env=env.env_vars,
+        check=True,
+        capture_output=True,
+    )
+
+
+@given("a remote branch named after the recorded commit points to another revision")
+def shadow_commit(env: NapolnTestEnv) -> None:
+    manifest = env.tmp_path / "project" / ".napoln/manifest.toml"
+    version = tomllib.loads(manifest.read_text())["skills"]["alpha"]["version"]
+    assert version.startswith("0.0.0+")
+    short = version.removeprefix("0.0.0+")
+    # HEAD~2 has identical skill contents, so checking the skill hash alone cannot tell.
+    subprocess.run(
+        ["git", "update-ref", f"refs/remotes/origin/{short}", "HEAD~2"],
+        cwd=env.napoln_home / "cache" / "owner-repo",
+        env=env.env_vars,
+        check=True,
+        capture_output=True,
+    )
+
+
 @given("the store is empty")
 def store_is_empty(env: NapolnTestEnv):
     store = env.napoln_home / "store"
@@ -153,3 +236,15 @@ def skill_placed(result_env: NapolnTestEnv):
         assert skills_dir.exists()
         skill_dirs = [d for d in skills_dir.iterdir() if d.is_dir()]
         assert len(skill_dirs) >= 1
+
+
+@then("the original skill is restored under the manifest version")
+def original_skill(result_env: NapolnTestEnv) -> None:
+    project = result_env.tmp_path / "project"
+    entry = tomllib.loads((project / ".napoln/manifest.toml").read_text())["skills"]["alpha"]
+    assert entry["source"] == "github.com/owner/repo/skills/alpha"
+    key = f"{entry['version']}-{entry['store_hash']}"
+    stored = result_env.napoln_home / "store" / "alpha" / key
+    installed = project / ".claude/skills/alpha/SKILL.md"
+    assert installed.read_text().endswith("Original\n")
+    assert installed.read_bytes() == (stored / "SKILL.md").read_bytes()
