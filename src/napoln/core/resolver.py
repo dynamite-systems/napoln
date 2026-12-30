@@ -495,11 +495,12 @@ def _resolve_checkout(
             )
         if skill_filter != "*":
             # Filter to a specific skill
+            available = sorted({d.name for d in skill_dirs})
             skill_dirs = [d for d in skill_dirs if d.name == skill_filter]
             if not skill_dirs:
                 raise ResolverError(
                     f"Skill '{skill_filter}' not found in the repository",
-                    fix="Use `napoln list <source>` to see available skills.",
+                    fix=f"Available skills: {', '.join(available)}.",
                 )
 
         results = []
