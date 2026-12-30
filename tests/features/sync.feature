@@ -34,6 +34,43 @@ Feature: Sync skill placements from manifests
     And the skill is placed in the Claude Code skills directory
     And the exit code is 0
 
+  Scenario Outline: Restore the selected skill after the upstream has changed
+    Given Claude Code is installed
+    And I added a project skill before the next commit after "<tag>"
+    And the store is empty
+    When I run napoln install --project
+    Then the exit code is 0
+    And the original skill is restored under the manifest version
+
+    Examples:
+      | tag           |
+      | v1.2.3        |
+      | 1.2.3         |
+      | skills-v1.2.3 |
+
+  Scenario Outline: Reject a changed tag or a conflicting literal ref
+    Given Claude Code is installed
+    And I added a project skill before the next commit after "v1.2.3"
+    And the upstream tag "<tag>" now points to the new commit
+    And the store is empty
+    When I run napoln install --project
+    Then the exit code is 1
+    And the skill is not placed in the project
+
+    Examples:
+      | tag    |
+      | v1.2.3 |
+      | 1.2.3  |
+
+  Scenario: Reject a remote branch that shadows a saved commit
+    Given Claude Code is installed
+    And I added a project skill before the next commit after "skills-v1.2.3"
+    And a remote branch named after the recorded commit points to another revision
+    And the store is empty
+    When I run napoln install --project
+    Then the exit code is 1
+    And the skill is not placed in the project
+
   Scenario: Install refuses a local source outside the project
     Given Claude Code is installed
     And a project manifest references "test-skill" from a local source outside the project
