@@ -1,6 +1,6 @@
 [project]
 name = "napoln"
-version = "0.2.16"
+version = "0.2.17"
 description = "A package manager for agent skills"
 readme = "README.md"
 license = "MIT"

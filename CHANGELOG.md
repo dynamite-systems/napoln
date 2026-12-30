@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.17](https://github.com/dynamite-systems/napoln/compare/v0.2.16...v0.2.17) (2026-12-30)
+
+
+### Bug Fixes
+
+* list available skills in "skill not found" error instead of invalid `napoln list <source>` hint (AI agent) ([#150](https://github.com/dynamite-systems/napoln/issues/150)) ([93f363d](https://github.com/dynamite-systems/napoln/commit/93f363d435815086818220e900858f135b494da5)), closes [#120](https://github.com/dynamite-systems/napoln/issues/120)
+
 ## [0.2.16](https://github.com/dynamite-systems/napoln/compare/v0.2.15...v0.2.16) (2026-12-25)
 
 
